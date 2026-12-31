@@ -40,6 +40,7 @@ async function installLauncher(context: vscode.ExtensionContext) {
 }
 
 export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
+  const env = context.environmentVariableCollection;
   const config = () => workspace.getConfiguration('extensionFolders.cli');
   const enabled = () => config().get('enabled') === true;
   const project = () => workspace.workspaceFile ?? workspace.workspaceFolders?.[0]?.uri;
@@ -52,12 +53,7 @@ export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
     running?.dispose();
     running = undefined;
   }
-  async function start() {
-    stop();
-    const current = generation;
-    const env = context.environmentVariableCollection;
-    env.delete('PATH');
-    if (!supported() || !enabled()) return;
+  async function start(current: number) {
     const target = await fs.realpath(project()!.fsPath);
     const folders = workspace.workspaceFolders?.filter(f => f.uri.scheme === 'file') ?? [];
     const roots = await Promise.all(folders.map(f => fs.realpath(f.uri.fsPath).catch(() => f.uri.fsPath)));
@@ -75,12 +71,13 @@ export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
       await installLauncher(context);
       if (current !== generation) return server.dispose();
       running = server;
-      env.persistent = false;
+      // VS Code can start a terminal before this extension activates on reload.
+      env.persistent = true;
       env.description = 'Makes the ef command available in this terminal.';
-      env.prepend('PATH', bin + path.delimiter);
+      env.append('PATH', path.delimiter + bin);
       if (announce) {
         announce = false;
-        info('Open a new terminal and run ef list. For external terminals, add ' + bin + ' to PATH. Requires Node.js.');
+        info('Run Terminal: Create New Terminal in VS Code, then try ef list. For external terminals, add ' + bin + ' to PATH. Requires Node.js.');
       }
     } catch (error) {
       server.dispose();
@@ -88,7 +85,14 @@ export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
     }
   }
   function refresh() {
-    void start().catch(error => window.showErrorMessage(withSource('CLI · ' + error.message)));
+    stop();
+    if (!supported() || !enabled()) return env.delete('PATH');
+    const current = generation;
+    void start(current).catch(error => {
+      if (current !== generation) return;
+      env.delete('PATH');
+      void window.showErrorMessage(withSource('CLI · ' + error.message));
+    });
   }
   context.subscriptions.push(
     { dispose: stop },
@@ -109,5 +113,5 @@ export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
     workspace.onDidGrantWorkspaceTrust(refresh),
     workspace.onDidChangeWorkspaceFolders(refresh)
   );
-  if (supported() && enabled()) refresh();
+  refresh();
 }

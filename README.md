@@ -52,7 +52,7 @@ Choose **… → Undo Last Switch** to go back one step. **Enable all → Apply*
 
 ## Command line
 
-The optional `ef` CLI needs **Node.js 22+** on your PATH. Run **Extension Folders: Enable CLI (ef)** from the Command Palette in a trusted local project. Open a **new terminal** and try `ef list`. Keep the project open for all commands, including Marketplace lookups.
+The optional `ef` CLI needs **Node.js 22+** on your PATH. Run **Extension Folders: Enable CLI (ef)** from the Command Palette in a trusted local project. Then run **Terminal: Create New Terminal** and try `ef list`. Keep the project open for all commands, including Marketplace lookups.
 
 ### Preview a switch
 

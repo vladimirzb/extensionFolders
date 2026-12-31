@@ -102,6 +102,7 @@ External terminals can use `~/.extension-folders/bin/ef` directly or add its dir
 
 ## Troubleshooting
 
+- **Fish shows files after `ef ` + Tab** — run `command -s ef`. If it prints nothing, the terminal may have started before the CLI was ready. Run **Terminal: Create New Terminal** or use `fish_add_path --path --append ~/.extension-folders/bin` to fix just the current shell.
 - **Missing extension** — check that it’s installed and enabled in this profile. Reload the window if another window uninstalled it while paused.
 - **Missing profile list** — choose **Switch Profile…** or **Manage Profiles…**. Profile previews depend on local VS Code metadata. The native controls remain available if its format changes.
 - **Interrupted switch** — choose **Reopen Project** or **File → Open Recent**. Use **Reapply** if VS Code restarted with every tool enabled.

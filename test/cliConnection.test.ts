@@ -133,10 +133,11 @@ socketTest('Fish completion reads only the targeted workspace and distinguishes 
   const bin = join(dir, 'bin');
   await mkdir(bin);
   await writeFile(join(bin, 'ef'), '#!/usr/bin/env node\nrequire(' + JSON.stringify(entry) + ');\n', { mode: 0o700 });
-  const script = join(__dirname, '../../completions/ef.fish');
+  const completions = join(__dirname, '../../completions');
   async function tab(line: string) {
-    const { stdout } = await run('fish', ['-N', '-c', 'source $argv[1]; complete -C "$argv[2]"; true', script, line],
-      { cwd: home, env: { ...env, PATH: bin + ':' + process.env.PATH } });
+    // Let Fish discover ef.fish only when the launcher is available.
+    const { stdout } = await run('fish', ['-N', '-c', 'set -g fish_complete_path $argv[1]; complete -C "$argv[2]"; true', completions, line],
+      { cwd: home, env: { ...env, PATH: process.env.PATH + ':' + bin } });
     return stdout.split('\n').filter(Boolean).map(s => s.split('\t')[0]);
   }
   const commands = await tab('ef ');
