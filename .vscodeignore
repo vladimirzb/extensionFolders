@@ -1,0 +1,13 @@
+**/*
+!package.json
+!icon.png
+!README.md
+!PRIVACY.md
+!LICENSE
+!THIRD-PARTY-NOTICES.txt
+!completions/ef.fish
+!webview/assets/*.svg
+!webview/sidebar.css
+!out/src/**/*.js
+!out/terminal/index.mjs
+!out/webview/sidebar.bundle.js
