@@ -104,9 +104,11 @@ Enabling the CLI lets programs running as you read extension lists and edit fold
 **When data goes to Microsoft**
 
 - **Marketplace.** When you or a script run `ef search` or `ef info`, Extension Folders sends search terms and sort order or an extension ID to Microsoft for listings and statistics. This also applies to `--json`. For license details, `ef info` may fetch the extension manifest from Microsoft’s content delivery network. Workspace paths and installed extension lists stay out of these requests. VS Code can also send extension IDs when you open a listing or request an install.
-- **Settings Sync.** If enabled for this extension, VS Code can automatically sync folders, assignments, extension IDs, presets and icon thumbnails across devices. Manage sync in **Profiles → Sync details**. [VS Code keeps sync backups](https://code.visualstudio.com/docs/configure/settings-sync#_restore-synced-data) for 30 days locally and the latest 20 versions per category remotely.
+- **Settings Sync.** If enabled for this extension, VS Code can automatically sync folders, assignments, extension IDs, presets and icon thumbnails across devices. Manage sync in **Profiles → Sync details**.
 
 Requests include your IP address. The extension does not anonymize this data. Microsoft and its service providers may process it in your region, the US and other countries. Microsoft retains it as needed for service, security and legal purposes. Marketplace requests have no fixed retention period set by this extension. See the [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
+
+**Your folders and exported JSON files don’t expire.** To help you undo changes, [VS Code Settings Sync](https://code.visualstudio.com/docs/configure/settings-sync#_restore-synced-data) keeps automatic backups on your computer for 30 days. In the cloud, it keeps the latest 20 versions of each synced category, such as settings or extensions.
 
 ---
 

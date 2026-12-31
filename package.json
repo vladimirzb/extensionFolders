@@ -1,10 +1,10 @@
 {
   "name": "extension-folders",
   "displayName": "Extension Folders",
-  "description": "Group extensions by task and switch profiles. Marketplace lookups (including CLI) and installs send queries, sort order or IDs to Microsoft. Optional automatic sync backs up folders, IDs, presets and thumbnails (30 days locally, 20 versions per category remotely). Microsoft and its providers may retain unredacted data and IPs as needed in the US and other regions. See README.",
+  "description": "Switch from React to Python without uninstalling a thing. Group extensions by task, pause entire folders, and switch VS Code profiles from the sidebar. Microsoft and its providers may keep raw Marketplace searches, IDs, IPs and optional auto-synced layouts as needed in the US and elsewhere.",
   "publisher": "vladimirzb",
   "author": { "name": "Vladimir Zantleifer Barreda", "url": "https://github.com/vladimirzb" },
-  "version": "0.10.4",
+  "version": "0.10.5",
   "engines": { "vscode": "^1.100.0" },
   "categories": ["Other"],
   "extensionKind": ["ui"],

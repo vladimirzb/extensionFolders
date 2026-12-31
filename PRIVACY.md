@@ -24,7 +24,12 @@ Requests include network information such as your IP address. Extension Folders 
 
 Microsoft and its service providers may process data in your region, the United States and other countries where they operate. Microsoft determines retention based on service needs, security and legal obligations. This extension sets no fixed retention period for Marketplace requests. See the [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
 
-[VS Code deletes local sync backups after 30 days](https://code.visualstudio.com/docs/configure/settings-sync#_restore-synced-data) and retains the latest 20 versions per category remotely. These limits apply to Settings Sync backups. Your active layout and manually exported files have separate lifetimes.
+## Settings Sync backups
+
+Your current folders and any JSON files you export have no expiration date. When you use [Settings Sync](https://code.visualstudio.com/docs/configure/settings-sync#_restore-synced-data), VS Code saves older versions so you can restore them.
+
+- **On your computer**, VS Code deletes each automatic backup after 30 days.
+- **In the cloud**, VS Code keeps the latest 20 versions of each synced category, such as extensions or settings.
 
 ## Your controls
 
