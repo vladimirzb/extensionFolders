@@ -1,0 +1,132 @@
+{
+  "name": "extension-folders",
+  "displayName": "Extension Folders",
+  "description": "Switch from React to Python without uninstalling a thing. Group extensions by task, pause entire folders, and switch VS Code profiles from the sidebar.",
+  "publisher": "vladimirzb",
+  "author": { "name": "Vladimir Zantleifer Barreda", "url": "https://github.com/vladimirzb" },
+  "version": "0.10.5",
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/src/extension.js",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": { "type": "git", "url": "https://github.com/vladimirzb/extensionFolders.git" },
+  "homepage": "https://github.com/vladimirzb/extensionFolders#readme",
+  "bugs": { "url": "https://github.com/vladimirzb/extensionFolders/issues" },
+  "galleryBanner": { "color": "#101B34", "theme": "dark" },
+  "keywords": ["extension manager", "extension folders", "extension groups", "profiles", "workspace", "tags", "presets", "cli"],
+  "scripts": {
+    "precompile": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true })\"",
+    "compile": "tsc -p . && node build.mjs",
+    "vscode:prepublish": "npm run compile",
+    "lint": "eslint .",
+    "test": "npm run compile && node --test out/test/*.test.js",
+    "prepackage": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\"",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --out dist/ --no-dependencies --githubBranch main --baseImagesUrl https://raw.githubusercontent.com/vladimirzb/extensionFolders/main"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Extension Folders",
+      "properties": {
+        "extensionFolders.cli.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Allow local programs running as you to use ef in trusted local workspaces. Marketplace lookups send queries or extension IDs to Microsoft. Installs and workspace reopens need confirmation in VS Code."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "extensionFolders", "title": "Extension Folders", "icon": "webview/assets/folders.svg" }
+      ]
+    },
+    "views": {
+      "extensionFolders": [
+        { "id": "extensionFolders.tree", "type": "webview", "name": "Extension Folders", "icon": "webview/assets/folders.svg" }
+      ]
+    },
+    "commands": [
+      { "command": "extensionFolders.enableCli", "category": "Extension Folders", "title": "Enable CLI (ef)" },
+      { "command": "extensionFolders.disableCli", "category": "Extension Folders", "title": "Disable CLI (ef)" },
+      { "command": "extensionFolders.switchProfile", "category": "Extension Folders", "title": "Switch VS Code Profile…" },
+      { "command": "extensionFolders.manageProfiles", "category": "Extension Folders", "title": "Manage VS Code Profiles…" },
+      { "command": "extensionFolders.shareProfile", "category": "Extension Folders", "title": "Use Extension Folders in All Profiles" },
+      { "command": "extensionFolders.switch", "category": "Extension Folders", "title": "Switch Folders", "icon": "$(arrow-swap)" },
+      { "command": "extensionFolders.combine", "category": "Extension Folders", "title": "Choose Multiple Folders", "icon": "$(checklist)" },
+      { "command": "extensionFolders.undo", "category": "Extension Folders", "title": "Undo Last Switch", "icon": "$(discard)" },
+      { "command": "extensionFolders.create", "category": "Extension Folders", "title": "New Folder", "icon": "$(new-folder)" },
+      { "command": "extensionFolders.createSubfolder", "category": "Extension Folders", "title": "New Subfolder", "icon": "$(new-folder)" },
+      { "command": "extensionFolders.organize", "category": "Extension Folders", "title": "Organize Uncategorized…" },
+      { "command": "extensionFolders.autoCreate", "category": "Extension Folders", "title": "Auto-create Folders from Tags…", "icon": "$(tag)" },
+      { "command": "extensionFolders.sort", "category": "Extension Folders", "title": "Sort Folders By…", "icon": "$(sort-precedence)" },
+      { "command": "extensionFolders.preset", "category": "Extension Folders", "title": "Save Preset", "icon": "$(save)" },
+      { "command": "extensionFolders.rename", "category": "Extension Folders", "title": "Rename", "icon": "$(edit)" },
+      { "command": "extensionFolders.changeIcon", "category": "Extension Folders", "title": "Change Folder Icon…" },
+      { "command": "extensionFolders.delete", "category": "Extension Folders", "title": "Delete", "icon": "$(trash)" },
+      { "command": "extensionFolders.deleteFolders", "category": "Extension Folders", "title": "Delete Folders…", "icon": "$(trash)" },
+      { "command": "extensionFolders.add", "category": "Extension Folders", "title": "Add Extensions", "icon": "$(add)" },
+      { "command": "extensionFolders.addId", "category": "Extension Folders", "title": "Add by Extension ID" },
+      { "command": "extensionFolders.remove", "category": "Extension Folders", "title": "Remove from Folder", "icon": "$(close)" },
+      { "command": "extensionFolders.install", "category": "Extension Folders", "title": "Install Missing Extensions", "icon": "$(cloud-download)" },
+      { "command": "extensionFolders.uninstall", "category": "Extension Folders", "title": "Uninstall Folder Extensions" },
+      { "command": "extensionFolders.import", "category": "Extension Folders", "title": "Import Folders" },
+      { "command": "extensionFolders.export", "category": "Extension Folders", "title": "Export Folders" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "extensionFolders.sort", "when": "view == extensionFolders.tree", "group": "navigation@1" },
+        { "command": "extensionFolders.switch", "when": "view == extensionFolders.tree", "group": "0_switch@1" },
+        { "command": "extensionFolders.combine", "when": "view == extensionFolders.tree", "group": "0_switch@2" },
+        { "command": "extensionFolders.undo", "when": "view == extensionFolders.tree", "group": "0_switch@3" },
+        { "command": "extensionFolders.preset", "when": "view == extensionFolders.tree", "group": "1_manage@1" },
+        { "command": "extensionFolders.autoCreate", "when": "view == extensionFolders.tree", "group": "1_manage@2" },
+        { "command": "extensionFolders.deleteFolders", "when": "view == extensionFolders.tree", "group": "1_manage@3" },
+        { "command": "extensionFolders.import", "when": "view == extensionFolders.tree", "group": "2_files@1" },
+        { "command": "extensionFolders.export", "when": "view == extensionFolders.tree", "group": "2_files@2" }
+      ],
+      "webview/context": [
+        { "command": "extensionFolders.create", "when": "webviewId == extensionFolders.tree && webviewSection == background", "group": "1_edit@1" },
+        { "command": "extensionFolders.organize", "when": "webviewId == extensionFolders.tree && webviewSection =~ /^(unassigned|background)$/", "group": "1_edit@1.5" },
+        { "command": "extensionFolders.autoCreate", "when": "webviewId == extensionFolders.tree && webviewSection == background", "group": "1_edit@2" },
+        { "command": "extensionFolders.sort", "when": "webviewId == extensionFolders.tree && webviewSection == background", "group": "1_edit@3" },
+        { "command": "extensionFolders.createSubfolder", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "1_edit@0" },
+        { "command": "extensionFolders.addId", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "1_edit@1" },
+        { "command": "extensionFolders.rename", "when": "webviewId == extensionFolders.tree && webviewSection =~ /^(folder|preset)$/", "group": "1_edit@2" },
+        { "command": "extensionFolders.changeIcon", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "1_edit@3" },
+        { "command": "extensionFolders.install", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "2_bulk@1" },
+        { "command": "extensionFolders.uninstall", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "2_bulk@2" },
+        { "command": "extensionFolders.export", "when": "webviewId == extensionFolders.tree && webviewSection == folder", "group": "3_files" },
+        { "command": "extensionFolders.delete", "when": "webviewId == extensionFolders.tree && webviewSection =~ /^(folder|preset)$/ && !multipleFolders", "group": "4_remove" },
+        { "command": "extensionFolders.deleteFolders", "when": "webviewId == extensionFolders.tree && webviewSection == folder && multipleFolders", "group": "4_remove" },
+        { "command": "extensionFolders.remove", "when": "webviewId == extensionFolders.tree && webviewSection == member", "group": "1_edit" }
+      ],
+      "commandPalette": [
+        { "command": "extensionFolders.enableCli", "when": "!config.extensionFolders.cli.enabled" },
+        { "command": "extensionFolders.disableCli", "when": "config.extensionFolders.cli.enabled" },
+        { "command": "extensionFolders.rename", "when": "false" },
+        { "command": "extensionFolders.changeIcon", "when": "false" },
+        { "command": "extensionFolders.delete", "when": "false" },
+        { "command": "extensionFolders.remove", "when": "false" }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/vscode": "1.100.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "eslint-plugin-jsx-a11y-x": "0.2.1",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "ink": "8.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.79.0"
+  }
+}

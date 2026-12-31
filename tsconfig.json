@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "Node20",
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "vscode"],
+    "rootDir": ".",
+    "outDir": "out",
+    "strict": true,
+    "noEmitOnError": true,
+    "resolveJsonModule": true,
+    "sourceMap": true
+  },
+  "include": ["src/**/*.ts", "webview/**/*.ts", "webview/**/*.tsx", "test/**/*.ts"]
+}

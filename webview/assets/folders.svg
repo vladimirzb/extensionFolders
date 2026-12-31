@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="24" height="24">
+  <!-- VS Code tints the icon, so the logo's shadow and tiles become cutouts. -->
+  <mask id="folders">
+    <path fill="white" d="M9 44a19 19 0 0 1 19-19h57q9 0 16 7l16 17h82a19 19 0 0 1 19 19v113H28a19 19 0 0 1-19-19Z"/>
+    <path d="M29 181V87a20 20 0 0 1 20-20h61q11 0 19 8l15 16h74v90H29Z"/>
+    <path fill="white" d="M37 99a19 19 0 0 1 19-19h52q9 0 16 7l17 17h87a19 19 0 0 1 19 19v89a19 19 0 0 1-19 19H56a19 19 0 0 1-19-19Z"/>
+    <rect x="99" y="131" width="35" height="35" rx="6"/>
+    <rect x="99" y="174" width="35" height="35" rx="6"/>
+    <rect x="142" y="174" width="35" height="35" rx="6"/>
+    <rect x="148" y="125" width="35" height="35" rx="6" transform="rotate(45 165.5 142.5)"/>
+  </mask>
+  <rect width="256" height="256" fill="#c5c5c5" mask="url(#folders)"/>
+</svg>

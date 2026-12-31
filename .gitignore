@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+
+# Compiled output
+out/
+
+# Extension packages
+/dist/
+*.vsix
+
+# Local prototypes and screenshots
+/work/
