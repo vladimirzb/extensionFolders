@@ -8,8 +8,9 @@ import { menuFolder, registerFolders, type Register } from './folders/commands';
 import { folderById, folderId, uninstallPlan, type Library } from './folders/library';
 import { createOrganizer } from './folders/organize';
 import { libraryKey, openLibrary, type FolderStore } from './folders/storage';
-import { refreshPausedExtensions } from './profiles/preview';
+import { refreshPausedExtensions, uninstallScope } from './profiles/preview';
 import { applyToAllProfiles, switchProfile, type Profile } from './profiles/registry';
+import { recoverSaves, updateProfile } from './profiles/state';
 import { chooseOrder, confirm, info, reportError } from './sidebar/pickers';
 import { createView } from './sidebar/view';
 import { manageExtensions } from './workspace/extensions';
@@ -17,49 +18,54 @@ import { createSwitcher } from './workspace/switch';
 import { initializeProfile } from './workspace/window';
 
 const { window, commands, extensions } = vscode;
+const finishMessage = 'The previous profile still has extensions paused. Choose Finish profile switch in Extension Folders before continuing.';
 
 /** VS Code calls this entry point on startup and again when a switch reopens the project. */
 export async function activate(context: vscode.ExtensionContext) {
   // Only sync the layout. Local profile keys and workspace selections stay on this machine.
   context.globalState.setKeysForSync([libraryKey]);
   const { resumed, inheritedPause } = await initializeProfile(context);
-  await refreshPausedExtensions(context);
+  if (!inheritedPause) await refreshPausedExtensions(context);
 
   const self = context.extension.id.toLowerCase();
   const { inventory, changeExtensions } = manageExtensions(context, () => refresh());
   const store = await openLibrary(context, inheritedPause, inventory, (reset, expand) => refresh(reset, expand));
   const { folderOrder, snapshot } = store;
-  const { run, register, exclusive } = commandRunner(context);
+  const { run, register: command, exclusive } = commandRunner(context);
+  // Inherited window flags hide part of this profile's inventory until the workspace reopens.
+  const register: Register = inheritedPause ? name => command(name, () => info(finishMessage)) : command;
   const { registerFolder, move, reparent, setIcon } = registerFolders(store, register, self);
 
+  const edit = async (action: () => Promise<void> | void) => inheritedPause ? info(finishMessage) : run(action);
   const view = createView(context, snapshot, {
-    move: (items, target) => run(() => move(items, target)),
-    moveFolders: (ids, parent) => run(() => reparent(ids, parent)),
-    setIcon: (id, icon, previous) => run(() => setIcon(id, icon, previous))
-  });
+    move: (items, target) => edit(() => move(items, target)),
+    moveFolders: (ids, parent) => edit(() => reparent(ids, parent)),
+    setIcon: (id, icon, previous) => edit(() => setIcon(id, icon, previous))
+  }, inheritedPause);
   const { refresh, refreshProfiles, showIcons } = view;
   const { suggestNew, organize, autoCreate } = createOrganizer(context, store, view, run);
   const { apply, combine, finishProfileSwitch, notify, switchFolders, undo } = createSwitcher(context, store, view);
 
-  register('switchProfile', (target?: Profile) => switchProfile(context, target));
-  register('manageProfiles', () => commands.executeCommand('workbench.profiles.actions.manageProfiles'));
-  register('createProfile', () => commands.executeCommand('workbench.profiles.actions.createProfile'));
-  register('duplicateProfile', () => commands.executeCommand('workbench.profiles.actions.createFromCurrentProfile'));
-  register('shareProfile', async () => {
+  command('switchProfile', (target?: Profile) => switchProfile(context, target));
+  command('manageProfiles', () => commands.executeCommand('workbench.profiles.actions.manageProfiles'));
+  command('createProfile', () => commands.executeCommand('workbench.profiles.actions.createProfile'));
+  command('duplicateProfile', () => commands.executeCommand('workbench.profiles.actions.createFromCurrentProfile'));
+  command('shareProfile', async () => {
     if (await applyToAllProfiles(context)) await refreshProfiles();
   });
 
-  register('switch', switchFolders);
+  command('switch', inheritedPause ? finishProfileSwitch : switchFolders);
   register('combine', combine);
   register('undo', undo);
 
   register('organize', organize);
   register('autoCreate', autoCreate);
+  command('recoverSaves', () => recoverSaves(context));
   register('sort', async () => {
     const current = folderOrder();
     const choice = await chooseOrder(current);
     if (!choice || choice.order === current) return;
-    await context.globalState.update('folderOrder', choice.order);
+    await updateProfile(context, () => ({ folderOrder: choice.order }));
     refresh();
   });
 
@@ -73,10 +79,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerFolder('uninstall', uninstall);
   const assigning = connectCli(context, store, exclusive, { apply, move, installMissing });
 
-  context.subscriptions.push(
-    extensions.onDidChange(() => suggestNew(refresh(), assigning()).catch(reportError)),
-    window.onDidChangeWindowState(event => { if (event.focused) refresh(); })
-  );
+  context.subscriptions.push(window.onDidChangeWindowState(event => { if (event.focused) refresh(); }));
   if (resumed?.showFolders) await commands.executeCommand('extensionFolders.tree.focus', { preserveFocus: true });
   const state = refresh();
   if (resumed) notify(state);
@@ -85,6 +88,7 @@ export async function activate(context: vscode.ExtensionContext) {
     void run(finishProfileSwitch);
     return;
   }
+  context.subscriptions.push(extensions.onDidChange(() => suggestNew(refresh(), assigning()).catch(reportError)));
   await suggestNew(state, assigning()).catch(reportError);
 }
 
@@ -99,10 +103,10 @@ function commandRunner(context: vscode.ExtensionContext) {
       busy = false;
     }
   }
-  // Ignore repeat clicks, but always return a result or an error to a waiting CLI.
+  // Do not queue clicks that could apply to a different layout after the current action.
   async function run<T>(action: () => T | Promise<T>, busyMessage?: string) {
     if (!busy) return exclusive(action).catch(reportError);
-    if (busyMessage) info(busyMessage);
+    info(busyMessage ?? 'Finish the current action and try again.');
   }
   const register: Register = (name, action) => context.subscriptions.push(
     commands.registerCommand('extensionFolders.' + name, item => run(() => action(item))));
@@ -137,12 +141,14 @@ function installation(context: vscode.ExtensionContext, store: FolderStore,
     const { remove, kept } = uninstallPlan(library, folder, installed);
     const keep = kept.length ? '\n\nKept because shared, required or part of a pack\n' + kept.join('\n') : '';
     if (!remove.length) return info('No extensions to uninstall.' + keep);
-    const detail = 'This affects the current VS Code profile. Folder membership will be saved.\n\n' + remove.join('\n') + keep;
+    const scope = await uninstallScope(context, remove);
+    const detail = scope + keep + '\n\nFolder membership will be saved.';
     if (!await confirm('Uninstall extensions from ' + name + '?', detail, 'Uninstall')) return;
     // A tool may have become shared or required since the user saw the uninstall preview.
+    const currentScope = await uninstallScope(context, remove);
     const current = snapshot();
     const target = current.library.folders.find(f => f.name === name && folderId(f) === id);
-    if (!target || !isDeepStrictEqual(uninstallPlan(current.library, target, current.installed), { remove, kept })) {
+    if (!target || scope !== currentScope || !isDeepStrictEqual(uninstallPlan(current.library, target, current.installed), { remove, kept })) {
       refresh();
       return info('The uninstall list changed. Nothing was removed. Review the folder and try again.');
     }
@@ -189,6 +195,7 @@ function connectCli(context: vscode.ExtensionContext, store: FolderStore,
     }
   }
   registerCli(context, async (argv, beforeReopen) => {
+    if (inheritedPause) throw new Error(finishMessage);
     const options = parseCli(argv);
     // Read-only network requests must not block folder edits or switches.
     if (options.command === 'search' || options.command === 'info') {
@@ -200,7 +207,7 @@ function connectCli(context: vscode.ExtensionContext, store: FolderStore,
     return exclusive(async () => {
       await checkRecentSave();
       const state = snapshot();
-      const { reply, change } = planCli(options, state, { self, previous: selection().previous, inheritedPause });
+      const { reply, change } = planCli(options, state, { self, previous: selection().previous });
       if (!change) return reply;
       const { saved } = state;
       if (change.kind === 'switch') {

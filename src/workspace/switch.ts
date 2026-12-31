@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { isDeepStrictEqual } from 'node:util';
 import { same, type Snapshot } from '../folders/library';
-import { describe, extensionsToPause, previousNames, selectedIds, selectedNames } from '../folders/selection';
+import { describe, extensionsToPause, normalizeChecks, previousNames, selectedIds, selectedNames, undoNames } from '../folders/selection';
 import type { FolderStore } from '../folders/storage';
 import { chooseFolders, confirm, info, pick, reportError, withSource } from '../sidebar/pickers';
 import type { createView } from '../sidebar/view';
@@ -19,7 +19,7 @@ export function createSwitcher(context: vscode.ExtensionContext, store: FolderSt
     }
     const message = describe(library, names) + (names.length ? ' enabled' : '');
     const state = selection();
-    if (!state.previous) return info(message);
+    if (!undoNames(library, state.previous)) return info(message);
     void window.showInformationMessage(withSource(message), 'Undo').then(choice => {
       if (choice && isDeepStrictEqual(state.ids, selection().ids)) return commands.executeCommand('extensionFolders.undo');
     }).then(undefined, reportError);
@@ -29,8 +29,9 @@ export function createSwitcher(context: vscode.ExtensionContext, store: FolderSt
   async function apply(ids: string[], undo = false, beforeClose?: () => Promise<void>) {
     const before = snapshot();
     const { library, paused, installed } = before;
-    const names = selectedNames(library, ids);
-    if (names.length !== ids.length) throw new Error('A selected folder no longer exists. Choose folders again.');
+    const requested = selectedNames(library, ids);
+    if (requested.length !== ids.length) throw new Error('A selected folder no longer exists. Choose folders again.');
+    const names = normalizeChecks(library, requested);
     const unchanged = same(before.names, names);
     const state = selection();
     const all = names.length === library.folders.length;
@@ -40,7 +41,7 @@ export function createSwitcher(context: vscode.ExtensionContext, store: FolderSt
     }
     const pause = extensionsToPause(library, names, installed);
     // Keep the metadata needed to display paused extensions after VS Code hides them.
-    const next: Selection = { ids: all ? 'all' : ids, paused: pause.map(id => installed.get(id)!) };
+    const next: Selection = { ids: all ? 'all' : selectedIds(library, names), paused: pause.map(id => installed.get(id)!) };
     if (!undo) next.previous = unchanged ? state.previous : state.ids;
     // Different folder combinations can enable the same tools. Only changed pause lists need a reopen.
     if (!inheritedPause && same(pause, paused)) {
@@ -92,7 +93,7 @@ export function createSwitcher(context: vscode.ExtensionContext, store: FolderSt
   function undo() {
     const { previous } = selection();
     if (!previous) return info('No switch to undo in this workspace.');
-    const library = readSavedLibrary();
+    const { library } = snapshot();
     return apply(selectedIds(library, previousNames(library, previous)), true);
   }
 

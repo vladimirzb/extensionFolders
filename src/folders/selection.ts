@@ -1,4 +1,4 @@
-import { folderId, folderTree, protectDependencies, same, type Inventory, type Library } from './library';
+import { folderId, folderTree, indexFolders, protectDependencies, same, type Inventory, type Library } from './library';
 
 // 'all' follows new folders. An empty list explicitly turns every managed folder off.
 export type FolderSelection = 'all' | string[];
@@ -16,10 +16,24 @@ export function selectedNames(library: Library, ids: FolderSelection) {
   return library.folders.filter(folder => selected.has(folderId(folder))).map(folder => folder.name);
 }
 
-export function previousNames(library: Library, previous: FolderSelection) {
-  const names = selectedNames(library, previous);
+// Derive checks for empty parents without changing which folders a delete or a move targets.
+export function normalizeChecks(library: Library, names: string[]) {
+  if (!names.length || names.length === library.folders.length || !library.folders.some(f => f.parent)) return names;
+  const index = indexFolders(library.folders);
+  const rows = index.tree().map(f => ({ id: f.name, parent: f.parent, container: index.isContainer(f) }));
+  return [...syncContainers(rows, new Set(names))];
+}
+
+export function undoNames(library: Library, previous?: FolderSelection) {
+  if (!previous) return;
+  const names = normalizeChecks(library, selectedNames(library, previous));
   // Deleting the last folder in an old selection must not turn Undo into Disable all.
-  if (previous !== 'all' && previous.length && !names.length) throw new Error('The previous folders no longer exist.');
+  if (previous === 'all' || !previous.length || names.length) return names;
+}
+
+export function previousNames(library: Library, previous: FolderSelection) {
+  const names = undoNames(library, previous);
+  if (!names) throw new Error('The previous folders no longer exist.');
   return names;
 }
 

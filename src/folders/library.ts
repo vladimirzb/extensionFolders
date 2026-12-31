@@ -86,6 +86,27 @@ export function rename(library: Library, entry: Folder | Preset, name: string) {
 
 const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
+// Count shared tools once. Folding children into parents avoids rescanning each nested branch for its badge.
+function branchCounts(ordered: Folder[]) {
+  const pending = new Map<string, Set<string>>();
+  const counts = new Map<string, number>();
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const { name, parent, extensions } = ordered[i];
+    let tools = pending.get(name) ?? new Set<string>();
+    pending.delete(name);
+    for (const id of extensions) tools.add(id);
+    counts.set(name, tools.size);
+    if (!parent) continue;
+    let siblings = pending.get(parent);
+    if (siblings) {
+      if (siblings.size > tools.size) [tools, siblings] = [siblings, tools];
+      for (const id of siblings) tools.add(id);
+    }
+    pending.set(parent, tools);
+  }
+  return counts;
+}
+
 export function indexFolders(folders: Folder[], order: FolderOrder = 'original') {
   const byName = new Map<string, Folder>();
   const children = new Map<string | undefined, Folder[]>();
@@ -94,18 +115,21 @@ export function indexFolders(folders: Folder[], order: FolderOrder = 'original')
     if (!children.has(folder.parent)) children.set(folder.parent, []);
     children.get(folder.parent)!.push(folder);
   }
-  // The badge, sort order and grouping review all count a shared tool once per branch.
-  const branches = new Map<string, string[]>();
+  let counts: Map<string, number> | undefined;
+  function count(folder: Folder) {
+    if (!children.has(folder.name)) return folder.extensions.length;
+    counts ??= branchCounts(tree());
+    return counts.get(folder.name)!;
+  }
   function members(folder: Folder) {
     if (!children.has(folder.name)) return folder.extensions;
-    if (!branches.has(folder.name)) branches.set(folder.name, unique(tree(folder.name).flatMap(f => f.extensions)));
-    return branches.get(folder.name)!;
+    return unique(tree(folder.name).flatMap(f => f.extensions));
   }
   // Sort only the sibling lists so exports and the saved order stay intact.
   if (order !== 'original') {
     for (const siblings of children.values()) siblings.sort((a, b) => {
       if (order === 'most' || order === 'fewest') {
-        const difference = members(a).length - members(b).length;
+        const difference = count(a) - count(b);
         if (difference) return order === 'most' ? -difference : difference;
       }
       const name = compareNames.compare(a.name, b.name);
@@ -129,7 +153,7 @@ export function indexFolders(folders: Folder[], order: FolderOrder = 'original')
     return ordered;
   }
   const isContainer = (f: Folder) => !f.extensions.length && children.has(f.name);
-  return { byName, children, tree, members, isContainer };
+  return { byName, children, tree, members, count, isContainer };
 }
 
 export function folderTree(folders: Folder[], root?: string) {
@@ -190,13 +214,14 @@ export function extensionIds(values: unknown, self: string) {
   return ids;
 }
 
-export function nameError(name: unknown, library: Pick<Library, 'folders' | 'presets'> = { folders: [], presets: [] }, except?: Folder | Preset) {
+export function nameError(name: unknown, library?: Pick<Library, 'folders' | 'presets'>, except?: Folder | Preset) {
   if (typeof name !== 'string' || !name.trim() || name.length > maxNameLength || name.includes('$(') ||
       [...name].some(char => char < ' ' || char === '\x7f')) {
     return `Enter a name of 1–${maxNameLength} printable characters.`;
   }
-  const taken = [...library.folders, ...library.presets].filter(item => item !== except).map(item => item.name);
-  if ([...taken, 'Uncategorized', 'All extensions'].some(n => n.toLowerCase() === name.trim().toLowerCase())) {
+  const key = name.trim().toLowerCase();
+  const taken = (item: Folder | Preset) => item !== except && item.name.toLowerCase() === key;
+  if (key === 'uncategorized' || key === 'all extensions' || library?.folders.some(taken) || library?.presets.some(taken)) {
     return 'That name is already in use.';
   }
 }
@@ -213,30 +238,44 @@ function importedFolder(entry: Partial<Folder>, name: string, self: string) {
   return folder;
 }
 
-function mergeFolder(result: Library, entry: Partial<Folder> | null, self: string) {
+type ImportNames = Map<string, Folder | Preset>;
+
+function validateImportName<T extends { name?: string }>(entry: T | null): asserts entry is T & { name: string } {
   const name = entry?.name;
-  const old = result.folders.find(f => f.name === name);
-  const error = nameError(name, result, old);
-  if (error || !entry || !name || name !== name.trim()) throw new Error(error || 'Invalid folder name.');
+  const error = nameError(name);
+  if (error || !name || name !== name.trim()) throw new Error(error || 'Invalid folder or preset name.');
+}
+
+function mergeFolder(result: Library, entry: Partial<Folder> | null, self: string, names: ImportNames) {
+  validateImportName(entry);
+  const { name } = entry;
+  const old = names.get(name.toLowerCase());
+  if (old && (old.name !== name || !('extensions' in old))) throw new Error('That name is already in use.');
   const folder = importedFolder(entry, name, self);
   if (old) {
     if (folder.parent && old.parent !== folder.parent) throw new Error(`“${name}” already exists in a different location.`);
     old.extensions = unique([...old.extensions, ...folder.extensions]);
     if (!old.icon && folder.icon) old.icon = folder.icon;
-  } else result.folders.push(folder);
+  } else {
+    result.folders.push(folder);
+    names.set(name.toLowerCase(), folder);
+  }
 }
 
-function mergePreset(result: Library, entry: Partial<Preset> | null) {
-  const name = entry?.name;
-  const old = result.presets.find(p => p.name === name);
-  const error = nameError(name, result, old);
-  if (error || !name || name !== name.trim() || !Array.isArray(entry?.folders) || !entry.folders.length ||
-      entry.folders.some(folder => !result.folders.some(f => f.name === folder))) {
-    throw new Error(error || 'A preset has an invalid name or folder reference.');
+function mergePreset(result: Library, entry: Partial<Preset> | null, names: ImportNames, available: Set<string>) {
+  validateImportName(entry);
+  const { name } = entry;
+  if (!Array.isArray(entry.folders) || !entry.folders.length || entry.folders.some(folder => !available.has(folder))) {
+    throw new Error('A preset has an invalid folder reference.');
   }
-  const folders = unique(entry.folders);
-  if (old && !same(old.folders, folders)) throw new Error(`A different “${name}” preset already exists.`);
-  if (!old) result.presets.push({ name, folders });
+  const old = names.get(name.toLowerCase());
+  if (old && (old.name !== name || !('folders' in old))) throw new Error('That name is already in use.');
+  const preset = { name, folders: unique(entry.folders) };
+  if (old && !same(old.folders, preset.folders)) throw new Error(`A different “${name}” preset already exists.`);
+  if (!old) {
+    result.presets.push(preset);
+    names.set(name.toLowerCase(), preset);
+  }
 }
 
 export function mergeLibrary(library: Library, data: unknown, self: string) {
@@ -246,14 +285,18 @@ export function mergeLibrary(library: Library, data: unknown, self: string) {
   }
   const result = structuredClone(library);
   if ('pinned' in data && data.pinned !== undefined) result.pinned = unique([...(result.pinned ?? []), ...extensionIds(data.pinned, self)]);
-  for (const entry of data.folders) mergeFolder(result, entry, self);
-  folderTree(result.folders);
-  for (const entry of data.presets) mergePreset(result, entry);
+  // Exact names merge. Case-only conflicts and collisions between presets and folders still fail.
+  const names: ImportNames = new Map([...result.folders, ...result.presets].map(item => [item.name.toLowerCase(), item]));
+  for (const entry of data.folders) mergeFolder(result, entry, self, names);
+  const available = new Set(folderTree(result.folders).map(f => f.name));
+  for (const entry of data.presets) mergePreset(result, entry, names, available);
   return result;
 }
 
 export function same(a: string[], b: string[]) {
-  return a.length === b.length && a.every(value => b.includes(value));
+  if (a.length !== b.length) return false;
+  const values = new Set(b);
+  return a.every(value => values.has(value));
 }
 
 // Keep dependencies of anything outside the proposed operation, including indirect ones.
@@ -287,8 +330,13 @@ export function uninstallPlan(library: Library, folder: Folder, installed: Inven
   function visit(id: string) {
     if (visited.has(id)) return;
     visited.add(id);
+    // Removing a pack can take every nested member with it in the same operation.
+    const batch = new Set([id]);
+    for (const member of batch) {
+      for (const child of installed.get(member)!.pack) batch.add(child);
+    }
     for (const other of remove) {
-      if (installed.get(other)!.dependencies.includes(id)) visit(other);
+      if (!batch.has(other) && installed.get(other)!.dependencies.some(dep => batch.has(dep))) visit(other);
     }
     ordered.push(id);
   }

@@ -7,7 +7,7 @@ import type { FolderGroup } from '../folders/tags';
 import { profilePreviews } from '../profiles/preview';
 import { profileInfo, runSyncAction, type Profile, type SyncAction } from '../profiles/registry';
 import { profileSettings, type SettingsAction } from '../profiles/settings';
-import { profileKey } from '../workspace/window';
+import { profileKey } from '../profiles/state';
 import type { FolderMessage, GroupChoices, GroupClosed, IconChoices, ProfilesUpdate, SidebarMessage, SidebarRow, SidebarUpdate } from './messages';
 import { reportError } from './pickers';
 import { assetIcon, extensionIcon, folderIcon, rows } from './rows';
@@ -23,8 +23,8 @@ function containingFolder(item: SidebarRow) {
   if (item.contextValue === 'member') return item.parent;
 }
 
-export function createView(context: vscode.ExtensionContext, snapshot: () => Snapshot, edits: Edits) {
-  return new Sidebar(context, snapshot, edits);
+export function createView(context: vscode.ExtensionContext, snapshot: () => Snapshot, edits: Edits, inheritedPause = false) {
+  return new Sidebar(context, snapshot, edits, inheritedPause);
 }
 
 class Sidebar implements vscode.WebviewViewProvider {
@@ -42,7 +42,7 @@ class Sidebar implements vscode.WebviewViewProvider {
   readonly isVisible = () => !!this.panel?.visible;
 
   constructor(private readonly context: vscode.ExtensionContext, private readonly snapshot: () => Snapshot,
-    private readonly edits: Edits) {
+    private readonly edits: Edits, private readonly inheritedPause: boolean) {
     this.roots = ['webview', 'out/webview'].map(dir => vscode.Uri.joinPath(context.extensionUri, dir));
     this.previews = profilePreviews(context);
     this.settings = profileSettings(context);
@@ -69,7 +69,7 @@ class Sidebar implements vscode.WebviewViewProvider {
       this.items.clear();
     });
     webview.onDidReceiveMessage((message: SidebarMessage) => this.receive(panel, message).catch(reportError));
-    webview.html = sidebarHtml(this.context, webview);
+    webview.html = sidebarHtml(this.context, webview, this.inheritedPause);
   }
 
   private async receive(panel: vscode.WebviewView, message: SidebarMessage) {
@@ -110,6 +110,9 @@ class Sidebar implements vscode.WebviewViewProvider {
   // Resolve IDs against the last rows we sent. A click can arrive after its folder disappeared.
   private folderAction(message: FolderMessage) {
     switch (message.type) {
+      case 'finishProfileSwitch':
+        if (this.inheritedPause) return vscode.commands.executeCommand('extensionFolders.switch');
+        return;
       case 'create': return vscode.commands.executeCommand('extensionFolders.create');
       case 'organize': return vscode.commands.executeCommand('extensionFolders.organize', { group: !message.uncategorized });
       case 'group': return this.finishGroup(message.token, message.names);
@@ -222,6 +225,12 @@ class Sidebar implements vscode.WebviewViewProvider {
 
   readonly refresh = (resetSelection = false, expand?: string) => {
     const state = this.snapshot();
+    if (this.inheritedPause) {
+      this.status.text = '$(refresh) Finish profile switch';
+      this.status.tooltip = 'Reopen to load the full extension list for this profile';
+      this.status.show();
+      return state;
+    }
     const { library, names, stale } = state;
     const name = describe(library, names);
     const label = library.folders.length ? name : 'Extension Folders';
@@ -275,7 +284,7 @@ class Sidebar implements vscode.WebviewViewProvider {
   };
 }
 
-function sidebarHtml(context: vscode.ExtensionContext, webview: vscode.Webview) {
+function sidebarHtml(context: vscode.ExtensionContext, webview: vscode.Webview, inheritedPause: boolean) {
   const asset = (file: string) => webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, file));
   const nonceBytes = 16;
   const nonce = randomBytes(nonceBytes).toString('hex');
@@ -286,7 +295,7 @@ function sidebarHtml(context: vscode.ExtensionContext, webview: vscode.Webview) 
       <link rel="stylesheet" href="${asset('webview/sidebar.css')}">
     </head>
     <body data-vscode-context='{"webviewSection":"background","preventDefaultContextMenuItems":true}'>
-      <div id="root" data-profile="${encodeURIComponent(profileKey(context))}"></div>
+      <div id="root" data-pending="${inheritedPause}" data-profile="${encodeURIComponent(profileKey(context))}"></div>
       <script nonce="${nonce}" src="${asset('out/webview/sidebar.bundle.js')}"></script>
     </body></html>`;
 }

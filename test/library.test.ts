@@ -73,7 +73,9 @@ test('folder counts and sorting include each tool in a branch once, without chan
   const names = (order: FolderOrder) => indexFolders(folders, order).tree().map(f => f.name);
   assert.deepEqual(names('az'), ['Backend', 'tool 2', 'Tool 10', 'Rust', 'Web']);
   assert.deepEqual(names('za'), ['Web', 'Rust', 'Backend', 'Tool 10', 'tool 2']);
-  assert.deepEqual(indexFolders(folders).members(folders[1]), ['tools.py', 'tools.env']);
+  const index = indexFolders(folders);
+  assert.deepEqual(index.members(folders[1]), ['tools.py', 'tools.env']);
+  for (const folder of folders) assert.equal(index.count(folder), index.members(folder).length);
   assert.deepEqual(names('most'), ['Backend', 'Tool 10', 'tool 2', 'Rust', 'Web']);
   assert.deepEqual(names('fewest'), ['Rust', 'Web', 'Backend', 'tool 2', 'Tool 10']);
   assert.deepEqual(names('original'), before.map(f => f.name));
@@ -472,4 +474,21 @@ test('imports merge without mutating the original, reject malformed data and rou
   for (const value of ['a.b --force', 'file:///tmp/tool.vsix', 'vscode.git', self, null]) {
     assert.throws(() => extensionIds([value], self));
   }
+});
+
+test('large imports keep exact matches, preset references and case conflicts distinct', () => {
+  const folders = Array.from({ length: 6000 }, (_, i) => ({ name: 'Folder ' + i, extensions: ['tools.test'] }));
+  const preset = { name: 'Everything', folders: folders.map(f => f.name) };
+  const library = mergeLibrary(webAndPython(), { version: 1, folders, presets: [preset] }, self);
+  assert.equal(library.folders.length, 6004);
+  assert.deepEqual(library.presets, [preset]);
+  const merge = (folders: unknown[], presets: unknown[] = []) => mergeLibrary(library, { version: 1, folders, presets }, self);
+  assert.deepEqual(merge([folders[0]], [preset]), library);
+  for (const name of ['folder 0', 'Everything', 'Uncategorized', 'All extensions']) {
+    assert.throws(() => merge([{ name, extensions: [] }]), /already in use/);
+  }
+  assert.throws(() => merge([], [{ name: 'New preset', folders: ['folder 0'] }]), /invalid/);
+  assert.throws(() => merge([], [{ name: 'Folder 1', folders: ['Folder 0'] }]), /already in use/);
+  assert.throws(() => merge([], [{ name: 'everything', folders: ['Folder 0'] }]), /already in use/);
+  assert.throws(() => merge([], [{ name: 'Everything', folders: ['Folder 0'] }]), /already exists/);
 });

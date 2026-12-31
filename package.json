@@ -4,7 +4,7 @@
   "description": "Group extensions by project or language. Pause or resume entire folders, save presets, and switch VS Code profiles. Use the built-in CLI to search, install, and manage extensions from your terminal or AI agent.",
   "publisher": "vladimirzb",
   "author": { "name": "Vladimir Zantleifer Barreda", "url": "https://github.com/vladimirzb" },
-  "version": "0.10.9",
+  "version": "0.10.10",
   "engines": { "vscode": "^1.100.0" },
   "categories": ["Other"],
   "extensionKind": ["ui"],
@@ -73,6 +73,7 @@
       { "command": "extensionFolders.install", "category": "Extension Folders", "title": "Install Missing Extensions", "icon": "$(cloud-download)" },
       { "command": "extensionFolders.uninstall", "category": "Extension Folders", "title": "Uninstall Folder Extensions" },
       { "command": "extensionFolders.import", "category": "Extension Folders", "title": "Import Folders" },
+      { "command": "extensionFolders.recoverSaves", "category": "Extension Folders", "title": "Recover Folder Saves" },
       { "command": "extensionFolders.export", "category": "Extension Folders", "title": "Export Folders" }
     ],
     "menus": {

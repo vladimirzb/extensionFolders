@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { updateProfile } from './state';
 import { withSource } from '../sidebar/pickers';
 
 type Value = string | number | boolean;
@@ -65,7 +66,7 @@ export function profileSettings(context: vscode.ExtensionContext) {
     if (message.action === 'pick') {
       const key = await chooseSetting(pins());
       if (key && !pins().includes(key) && vscode.workspace.getConfiguration().inspect(key)) {
-        await context.globalState.update(pinKey, [...pins(), key]);
+        await updateProfile(context, () => ({ [pinKey]: [...new Set([...pins(), key])] }));
       }
       return;
     }
@@ -75,7 +76,7 @@ export function profileSettings(context: vscode.ExtensionContext) {
     if (!setting) return;
     if (message.action === 'open') return vscode.commands.executeCommand('workbench.action.openSettings', '@id:' + key);
     if (typeof message.pinned !== 'boolean' || message.pinned === setting.pinned) return;
-    return context.globalState.update(pinKey, message.pinned ? [...pins(), key] : pins().filter(id => id !== key));
+    return updateProfile(context, () => ({ [pinKey]: message.pinned ? [...new Set([...pins(), key])] : pins().filter(id => id !== key) }));
   }
 
   return { read, handle };

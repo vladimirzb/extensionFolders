@@ -57,7 +57,7 @@ export function Results({ data, width }: { data: Search; width: number }) {
   </Box>;
 }
 
-export function Details({ item, preRelease, width }: { item: Info; preRelease: boolean; width: number }) {
+export function Details({ item, width }: { item: Info; width: number }) {
   const installed = item.installed ? '✓ Installed' : 'Not in local list';
   const rating = item.rating === null ? 'Unrated' : '★'.repeat(Math.round(item.rating)).padEnd(maxRating, '☆') + '  ' + item.rating.toFixed(2);
   return <Box flexDirection="column">
@@ -75,7 +75,7 @@ export function Details({ item, preRelease, width }: { item: Info; preRelease: b
           <Text>{exact(item.downloads)} downloads</Text>
         </Box>
       </Box>
-      <Text><Text dimColor>Version   </Text>{item.version ?? '—'}{preRelease && ' (pre-release)'}</Text>
+      <Text><Text dimColor>Version   </Text>{item.version ?? '—'}{item.preRelease && ' (pre-release)'}</Text>
       <Text><Text dimColor>License   </Text>{item.license ?? 'Unknown'}</Text>
       <Text><Text dimColor>Updated   </Text>{updatedDate(item.lastUpdated)}</Text>
     </Box>

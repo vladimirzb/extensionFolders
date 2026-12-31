@@ -35,6 +35,7 @@ export type SidebarMessage =
   | { type: 'switchProfile'; id?: string };
 
 export type FolderMessage =
+  | { type: 'finishProfileSwitch' }
   | { type: 'create' }
   | { type: 'organize'; uncategorized?: boolean }
   | { type: 'group'; token: string; names?: string[] }

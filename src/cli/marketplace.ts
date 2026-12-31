@@ -132,12 +132,11 @@ export async function marketplace(options: ReturnType<typeof parseCli>, installe
   const latest = stable ?? versions[0];
   const version = label(latest?.version) || null;
   const license = await manifestLicense(latest?.assetUri, listing.publisher.publisherName);
-  const preRelease = !stable && !!version;
-  const data = { command, ...item, version, license } as const;
-  return { text: infoText(data, preRelease), preRelease, data };
+  const data = { command, ...item, version, license, preRelease: !stable && !!version } as const;
+  return { text: infoText(data), data };
 }
 
-function infoText(item: ReturnType<typeof summarize> & { version: string | null; license: string | null }, preRelease: boolean) {
+function infoText(item: ReturnType<typeof summarize> & { version: string | null; license: string | null; preRelease: boolean }) {
   const installed = item.installed ? 'Yes' : 'Not in local list';
   return [
     item.name + ' · ' + item.id,
@@ -147,7 +146,7 @@ function infoText(item: ReturnType<typeof summarize> & { version: string | null;
     'Downloads     ' + exact(item.downloads),
     'Ratings       ' + exact(item.ratingCount),
     'Last updated  ' + updatedDate(item.lastUpdated),
-    'Version       ' + (item.version ?? '—') + (preRelease ? ' (pre-release)' : ''),
+    'Version       ' + (item.version ?? '—') + (item.preRelease ? ' (pre-release)' : ''),
     'License       ' + (item.license ?? 'Unknown'),
     'Installed     ' + installed,
     item.url

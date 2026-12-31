@@ -219,7 +219,7 @@ export function suggestedGroups(library: Library, preferences: Preferences = {},
       const picked = !!f.parent || (preferences[key] ?? !optional);
       return [{ ...f, extensions, technology, key, optional, skipped, picked, renameTo }];
     });
-    if (!hasTwoTechnologies(children.filter(c => !c.optional || c.picked))) continue;
+    if (!hasTwoTechnologies(children)) continue;
     const existing = hasTwoTechnologies(children.filter(c => c.parent));
     const ready = hasTwoTechnologies(children.filter(c => c.picked));
     for (const child of children) {

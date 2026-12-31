@@ -8,20 +8,15 @@ const argv = process.argv.slice(2);
 const inventoryTimeoutMs = 750;
 const defaultColumns = 80;
 
-async function inventory(workspace?: string) {
+// Tab can only request the current inventory, never execute the command being typed.
+async function complete(kind: string, workspace?: string) {
   const target = await realpath(workspace ?? process.cwd());
-  const { data } = await request(cliHome, target, ['list'], { exact: workspace !== undefined, timeout: inventoryTimeoutMs });
+  const { data } = await request(cliHome, target, ['list', '--json'], { exact: workspace !== undefined, timeout: inventoryTimeoutMs });
   const { folders, presets, uncategorized } = data as Pick<Library, 'folders' | 'presets'> & {
     uncategorized: string[]
   };
-  const ids = new Set([...folders.flatMap(folder => folder.extensions), ...uncategorized]);
-  return { folders, presets, ids };
-}
-
-// Tab can only request the current inventory, never execute the command being typed.
-async function complete(kind: string, workspace?: string) {
-  const { folders, presets, ids } = await inventory(workspace);
   if (kind === 'extensions') {
+    const ids = new Set([...folders.flatMap(folder => folder.extensions), ...uncategorized]);
     for (const id of ids) console.log(id);
   } else if (kind === 'folders' || kind === 'selections') {
     for (const folder of folders) console.log(folder.name + '\tFolder');

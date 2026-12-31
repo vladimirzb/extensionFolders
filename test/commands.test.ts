@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { after, mock, test } from 'node:test';
 import { join, normalize, posix } from 'node:path';
@@ -121,7 +122,7 @@ test('prompts, progress and notifications identify the extension once and keep t
   const [message, options, action] = warning.mock.calls[0].arguments;
   assert.equal(message, source + 'Uninstall extensions from Web?');
   assert.equal(options.modal, true);
-  assert.match(options.detail, /tools.web/);
+  assert.match(options.detail, /may be removed from ALL VS Code profiles[^]*tools.web/);
   assert.equal(action, 'Uninstall');
   assert.equal(progress.mock.calls[0].arguments[0].title, source + 'Uninstall extensions');
   pickers.reportError(new Error(source + 'Already labeled'));
@@ -142,13 +143,30 @@ test('ef list and status use the visible inventory and separate saved checks fro
       { name: 'Web', parent: undefined, extensions: ['tools.web'] }],
     presets: [], uncategorized: ['tools.other']
   });
-  assert.match(result.text, /\[x\] Backend/);
-  assert.doesNotMatch(result.text, /missing.item/);
+  assert.equal(result.text, '');
+  assert.equal((await a.cli('status', '--json')).text, '');
+  const plain = await a.cli('list');
+  assert.match(plain.text, /\[x\] Backend/);
+  assert.doesNotMatch(plain.text, /missing.item/);
   assert.match((await a.cli('status')).text, /Paused: tools.web/);
   assert.deepEqual((await a.cli('undo', '--dry-run')).data, {
     command: 'undo', dryRun: true, selected: ['Backend', 'Web'], pause: [], resume: ['tools.web'], reopen: true, pending: false
   });
   assert.deepEqual(a.snapshot().paused, ['tools.web']);
+});
+
+test('a deeply nested backup fits in CLI replies without including display text or custom images in JSON', async () => {
+  const p = profile();
+  p.shared.library.folders = Array.from({ length: 3000 }, (_, i) =>
+    ({ name: 'F' + i, parent: i ? 'F' + (i - 1) : undefined, extensions: [], icon: 'private-image' }));
+  const a = await p.open();
+  const json = await a.cli('list', '--json');
+  assert.equal(json.text, '');
+  assert.equal(Reflect.get(json.data, 'folders').length, 3000);
+  assert.doesNotMatch(JSON.stringify(json), /private-image/);
+  const plain = await a.cli('list');
+  assert.match(plain.text, /F2999/);
+  assert.ok(JSON.stringify(plain).length < 1_000_000);
 });
 
 test('ef previews nested folders, preserves preset exclusions and checks changes without a reopen', async () => {
@@ -210,9 +228,38 @@ test('all-off distinguishes paused tools from tools that returned after restart'
     [['tools.py', 'Paused'], ['tools.web', 'Enabled']]);
 });
 
+test('regrouping updates parent checks everywhere without overwriting a useful Undo', async () => {
+  const p = profile();
+  p.shared.library.presets.push({ name: 'Stack', folders: ['Web', 'Backend'] });
+  const a = await p.open();
+  await a.cli('create', 'Spare');
+  await a.cli('activate', 'Stack');
+  await a.cli('create', 'Languages');
+  const parent = a.snapshot().saved.folders.at(-1)!.id!;
+  await a.moveFolders(['folder:Backend', 'folder:Web'], parent);
+  const expected = ['Backend', 'Web', 'Languages'];
+  assert.deepEqual(a.snapshot().names, expected);
+  assert.deepEqual(Reflect.get((await a.cli('status', '--json')).data, 'selected'), expected);
+  for (const args of [['activate', 'Stack'], ['enable', 'Backend'], ['activate', 'Web', 'Backend']]) {
+    assert.deepEqual(new Set(Reflect.get((await a.cli(...args, '--dry-run')).data, 'selected')), new Set(expected));
+  }
+  const items = rows(a.context, a.snapshot(), { asWebviewUri: (uri: string) => uri } as unknown as WebviewView['webview']);
+  assert.equal(items.find(r => r.contextValue === 'preset')?.description, '✓ Active');
+  assert.deepEqual(p.shared.library.presets[0].folders, ['Web', 'Backend']);
+  await a.actions.switch({ folderIds: ['folder:Web', 'folder:Backend', parent] });
+  await a.cli('undo');
+  assert.ok(a.snapshot().names.includes('Spare'));
+  p.prompts.push(async () => 'Delete');
+  await a.actions.deleteFolders({ folderIds: ['folder:Web', 'folder:Backend'] });
+  assert.deepEqual(a.snapshot().saved.folders.map(f => f.name), ['Spare', 'Languages']);
+});
+
 test('Undo cannot disable every tool when the previous folder was deleted', async () => {
   const p = profile();
   const a = await p.open({ ids: ['folder:Backend', 'folder:Web'], previous: ['folder:Deleted'], paused: [] });
+  for (const command of ['list', 'status']) {
+    assert.equal(Reflect.get((await a.cli(command, '--json')).data, 'canUndo'), false);
+  }
   await assert.rejects(a.cli('undo', '--dry-run'), /no longer exist/);
   await a.actions.undo();
   assert.match(p.messages.at(-1)!, /no longer exist/);
@@ -259,6 +306,83 @@ test('two hosts cannot commit competing edits, even before the other host receiv
   Object.assign(b.context.globalState, { get });
   await b.cli('create', 'Retried');
   assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Backend', 'Web', 'First', 'Retried']);
+});
+
+test('a stale whole-profile flush waits for another window’s layout before saving sort order', async () => {
+  const p = profile();
+  const a = await p.open(), b = await p.open();
+  const cache = structuredClone(p.shared);
+  const writes: string[] = [];
+  Object.assign(b.context.globalState, {
+    get: storage(cache).get,
+    update: async (key: string, value: unknown) => {
+      writes.push(key);
+      await storage(cache).update(key, value);
+      for (const key of Object.keys(p.shared)) Reflect.deleteProperty(p.shared, key);
+      Object.assign(p.shared, structuredClone(cache));
+    }
+  });
+  Object.assign(vscode.window, { showQuickPick: async () => ({ order: 'az' }) });
+  await a.cli('create', 'Zebra');
+  setTimeout(() => Object.assign(cache, structuredClone(p.shared)), 60);
+  await b.actions.sort();
+  assert.ok(writes.includes('folderOrder'));
+  assert.equal(a.snapshot().order, 'az');
+  assert.equal(p.shared.library.folders.at(-1)?.name, 'Zebra');
+  await a.cli('create', 'More');
+  assert.equal(p.shared.library.folders.at(-1)?.name, 'More');
+});
+
+test('recovering an old revision mismatch requires consent and preserves the current layout', async () => {
+  const p = profile();
+  const a = await p.open();
+  const { key } = a.context.globalState.get<{ key: string }>('localProfile')!;
+  const stamp = join(globalStorage, 'library-' + key);
+  const marker = JSON.stringify({ pid: process.pid, revision: 100 });
+  writeFileSync(stamp, marker);
+  await assert.rejects(a.cli('create', 'Rejected'), /Recover Folder Saves/);
+  p.prompts.push(async () => 'Cancel', async () => {
+    p.shared.library.folders[0].name = 'Synced';
+    return 'Keep Current Layout';
+  }, async () => 'Keep Current Layout');
+  await a.actions.recoverSaves();
+  assert.equal(readFileSync(stamp, 'utf8'), marker);
+  await a.actions.recoverSaves();
+  assert.match(p.messages.at(-1)!, /changed in another window/);
+  assert.equal(readFileSync(stamp, 'utf8'), marker);
+  await a.actions.recoverSaves();
+  await a.cli('create', 'New');
+  assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Synced', 'Web', 'New']);
+});
+
+test('abandoned empty and truncated legacy save locks can be retried without taking a fresh lock', async () => {
+  const a = await profile().open();
+  const { key } = a.context.globalState.get<{ key: string }>('localProfile')!;
+  const lock = join(globalStorage, 'library-' + key + '.lock');
+  for (const [i, data] of ['', '{"pid":'].entries()) {
+    writeFileSync(lock, data);
+    await assert.rejects(a.cli('create', 'Early'), /another window/i);
+    assert.equal(readFileSync(lock, 'utf8'), data);
+    utimesSync(lock, 1, 1);
+    await assert.rejects(a.cli('create', 'Interrupted'), /another window/i);
+    await a.cli('create', 'Retried' + i);
+  }
+});
+
+test('a crashed host leaves an identifiable lock even before writing a revision', async t => {
+  const a = await profile().open();
+  const { key } = a.context.globalState.get<{ key: string }>('localProfile')!;
+  const lock = join(globalStorage, 'library-' + key + '.lock');
+  mkdirSync(lock);
+  const token = join(lock, '456-' + randomUUID());
+  writeFileSync(token, '');
+  const probe = t.mock.method(process, 'kill', () => true);
+  await assert.rejects(a.cli('create', 'Busy'), /another window/i);
+  assert.equal(readFileSync(token, 'utf8'), '');
+  probe.mock.mockImplementation(() => { throw Object.assign(new Error(), { code: 'ESRCH' }); });
+  await assert.rejects(a.cli('create', 'Interrupted'), /another window/i);
+  await a.cli('create', 'Retried');
+  assert.equal(a.snapshot().saved.folders.at(-1)?.name, 'Retried');
 });
 
 test('a failed profile save releases its lock and other profiles can save independently', async () => {
@@ -311,6 +435,33 @@ test('a replay of startup state between ef commands keeps the latest saved layou
   assert.deepEqual(p.shared.library.folders.at(-2)?.extensions, ['tools.web']);
   p.shared.library.folders[0].name = 'Synced';
   assert.equal(a.snapshot().library.folders[0].name, 'Synced');
+});
+
+test('an install event can save the inventory while the CLI assigns the new tool', async t => {
+  const p = profile();
+  const a = await p.open();
+  const update = a.context.globalState.update;
+  let started!: () => void;
+  const saving = new Promise<void>(resolve => { started = resolve; });
+  let refresh: Promise<unknown> | undefined;
+  Object.assign(a.context.globalState, { update: async (key: string, value: unknown) => {
+    if (key === 'seenExtensions') {
+      started();
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    await update(key, value);
+  } });
+  p.prompts.push(async () => 'Install');
+  t.mock.method(p.commands, 'executeCommand', async () => {
+    p.inventory.add('new.tool');
+    refresh = a.refresh();
+    await saving;
+  });
+  await a.cli('install', 'new.tool', '--folder', 'Web');
+  await refresh;
+  assert.deepEqual(a.snapshot().saved.folders[1].extensions, ['tools.web', 'new.tool']);
+  assert.ok(a.context.globalState.get<string[]>('seenExtensions')?.includes('new.tool'));
+  assert.deepEqual(p.messages, []);
 });
 
 test('ef validates all IDs and the destination before installing, and requires consent even for JSON', async () => {
@@ -519,6 +670,28 @@ test('only a different profile in the window with CLI pauses needs a clean reope
   assert.equal((await initializeProfile(other)).inheritedPause, true);
   await state.update('windowPause', { window: 'old instance', profile: owner.key });
   assert.equal((await initializeProfile(other)).inheritedPause, false);
+});
+
+test('an unfinished profile switch cannot persist or act on a partial inventory', async () => {
+  const p = profile();
+  Reflect.deleteProperty(p.shared, 'library');
+  const state = { selection: undefined, windowPause: { profile: 'other', window: 'test' } };
+  const a = await p.open(undefined, state);
+  await new Promise(resolve => setImmediate(resolve));
+  p.inventory.add('tools.new');
+  await a.refresh();
+  for (const args of [['create', 'Partial'], ['list'], ['activate', 'Python', '--dry-run'], ['install', 'tools.app']]) {
+    await assert.rejects(a.cli(...args), /Finish profile switch/);
+  }
+  await a.actions.create();
+  await a.actions.autoCreate();
+  await a.actions.uninstall(folder('Python'));
+  await a.moveFolders(['folder:Python'], 'folder:Rust');
+  assert.match(p.messages.at(-1)!, /Finish profile switch/);
+  for (const key of ['library', 'starterLibrary', 'seenExtensions']) assert.equal(a.context.globalState.get(key), undefined);
+  assert.deepEqual(p.calls, []);
+  await a.actions.manageProfiles();
+  assert.deepEqual(p.calls, [['workbench.profiles.actions.manageProfiles']]);
 });
 
 function previewFixture() {
@@ -759,7 +932,7 @@ function settingsFixture() {
   const defaults = new Map<string, unknown>([[key, 4], ['editor.fontSize', 14], ['editor.formatOnSave', false], ['workbench.colorTheme', 'Dark Modern']]);
   const global = new Map<string, unknown>();
   const update = mock.fn();
-  const context = { globalState: storage({}) } as unknown as ExtensionContext;
+  const context = { globalStorageUri: { fsPath: globalStorage }, globalState: storage({ localProfile: { key: randomUUID() } }) } as unknown as ExtensionContext;
   Object.assign(vscode.workspace, { getConfiguration: () => ({
     inspect: (id: string) => defaults.has(id) ? { defaultValue: defaults.get(id), globalValue: global.get(id),
       workspaceValue: id === key ? 2 : undefined } : undefined,
@@ -1000,6 +1173,50 @@ test('an invalid or outdated grouping review never moves folders', async () => {
   await submit(['JavaScript', 'TypeScript']);
   assert.deepEqual(p.shared.library, before);
   assert.match(p.messages.at(-1)!, /changed/);
+});
+
+test('group choices preserve other suggestions saved while the layout was being written', async () => {
+  const p = profile();
+  p.shared.library.folders[0].name = 'Python';
+  p.shared.library.folders[1].name = 'CSV';
+  const a = await p.open();
+  await a.actions.organize({ group: true });
+  const [, submit] = a.showGroup.mock.calls[0].arguments;
+  const update = a.context.globalState.update;
+  Object.assign(a.context.globalState, { update: async (key: string, value: unknown) => {
+    await update(key, value);
+    if (key === 'library') await update('suggestionChoices', { 'DevOps/nix': false });
+  } });
+  await submit(['Python', 'CSV']);
+  assert.deepEqual(a.context.globalState.get('suggestionChoices'), {
+    'DevOps/nix': false, 'Python & Notebooks/python': true, 'Python & Notebooks/csv': true
+  });
+});
+
+test('optional pairs are offered for review and only grouped after an explicit choice', async () => {
+  const p = profile();
+  p.shared.library.folders = [];
+  for (const name of ['Python', 'CSV', 'Docker', 'Nix']) {
+    const id = 'tools.' + name.toLowerCase();
+    p.inventory.add(id);
+    p.manifests.set(id, { keywords: [name] });
+    p.shared.library.folders.push({ name, extensions: [id] });
+  }
+  const a = await p.open();
+  p.prompts.push(async () => 'Replace All Folders', async () => 'Replace All Folders');
+  await a.actions.autoCreate();
+  assert.ok(p.shared.library.folders.every(f => !f.parent));
+  await a.actions.organize({ group: true });
+  const [groups, submit] = a.showGroup.mock.calls[0].arguments;
+  assert.deepEqual(groups.map(g => g.name), ['Python & Notebooks', 'DevOps']);
+  assert.ok(groups.flatMap(g => g.children).every(f => !f.picked));
+  await submit(['Python', 'CSV']);
+  await a.actions.autoCreate();
+  const parent = (name: string) => p.shared.library.folders.find(f => f.name === name)!.parent;
+  assert.equal(parent('Python'), 'Python & Notebooks');
+  assert.equal(parent('CSV'), 'Python & Notebooks');
+  assert.equal(parent('Docker'), undefined);
+  assert.equal(parent('Nix'), undefined);
 });
 
 test('group review remembers skipped and optional matches across reloads and confirmed rebuilds', async () => {
@@ -1476,6 +1693,60 @@ test('the sidebar ignores unknown folders, hidden settings actions and messages 
   await current.send(json);
   assert.deepEqual(p.calls[1], ['workbench.action.openSettingsJson']);
   assert.deepEqual(p.messages, []);
+});
+
+test('uninstall identifies all-profile extensions and rechecks their scope before removing anything', async t => {
+  const p = profile();
+  const a = await p.open();
+  Object.assign(a.context, { extensionUri: '/extensions/self' });
+  const current = new Set(['TOOLS.WEB']);
+  const old = Reflect.get(vscode.workspace, 'fs');
+  t.after(() => { Object.assign(vscode.workspace, { fs: old }); });
+  Object.assign(vscode.workspace, { fs: { readFile: async (path: string) => {
+    assert.equal(path, '/extensions/extensions.json');
+    return Buffer.from(JSON.stringify([...current].map(id => ({ identifier: { id }, metadata: { isApplicationScoped: true } }))));
+  } } });
+  const warning = mock.fn<(message: string, options: { detail: string }) => Promise<string>>(async () => {
+    if (current.size) current.clear();
+    else current.add('TOOLS.WEB');
+    return 'Uninstall';
+  });
+  Object.assign(vscode.window, { showWarningMessage: warning });
+  await a.actions.uninstall(folder('Web'));
+  assert.match(warning.mock.calls[0].arguments[1].detail, /ALL VS Code profiles\ntools.web/);
+  await a.actions.uninstall(folder('Web'));
+  assert.match(warning.mock.calls[1].arguments[1].detail, /this profile and any profiles/);
+  assert.deepEqual(p.calls, []);
+  assert.match(p.messages.at(-1)!, /Nothing was removed/);
+});
+
+test('uninstall removes dependents before a nested pack and does not remove its members twice', async () => {
+  const p = profile();
+  p.inventory.add('tools.pack');
+  p.inventory.add('tools.nested');
+  p.inventory.add('tools.app');
+  p.shared.library.folders[0].extensions = ['tools.pack', 'tools.nested', 'tools.py', 'tools.app'];
+  p.manifests.set('tools.pack', { extensionPack: ['tools.nested'] });
+  p.manifests.set('tools.nested', { extensionPack: ['tools.py'] });
+  p.manifests.set('tools.app', { extensionDependencies: ['tools.py'] });
+  const a = await p.open();
+  p.prompts.push(async () => 'Uninstall');
+  await a.actions.uninstall(folder('Backend'));
+  assert.deepEqual(p.calls.map(call => call[1]), ['tools.app', 'tools.pack']);
+  assert.deepEqual([...a.snapshot().installed.keys()], ['tools.web']);
+});
+
+test('a busy sidebar explains why an edit could not be applied', async () => {
+  const p = profile();
+  const a = await p.open();
+  p.prompts.push(async () => {
+    await a.actions.create();
+    await a.moveFolders(['folder:Web'], 'folder:Backend');
+    return 'Cancel';
+  });
+  await a.actions.uninstall(folder('Web'));
+  assert.deepEqual(p.messages, Array(2).fill(source + 'Finish the current action and try again.'));
+  assert.equal(p.shared.library.folders[1].parent, undefined);
 });
 
 test('uninstall stops if another window shared a tool while the preview was open', async () => {

@@ -142,7 +142,7 @@ export function registerFolders(store: FolderStore, register: Register, self: st
     const folders = selectedNames(state.saved, ids);
     if (folders.length === 1) return info('Select at least two folders to save a combination.');
     const library = structuredClone(state.saved);
-    if (library.presets.some(p => same(p.folders, folders))) return info('This combination is already saved.');
+    if (state.library.presets.some(p => same(p.folders, folders))) return info('This combination is already saved.');
     const name = (await askName(library, undefined, 'Name this preset'))?.trim();
     if (name) {
       library.presets.push({ name, folders });

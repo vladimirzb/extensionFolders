@@ -13,6 +13,7 @@ import { vscode } from './vscode';
 
 const root = document.getElementById('root')!;
 const profileKey = root.dataset.profile!;
+const pending = root.dataset.pending === 'true';
 
 function useSidebar() {
   const folders = useFolderTree(profileKey);
@@ -82,18 +83,27 @@ function Sidebar() {
   const navigation = <nav className="profile-nav" aria-label="Extension Folders" data-vscode-context='{"webviewSection":"controls"}'>
       <button aria-pressed={!managing} onClick={() => { closeReview(); setManaging(false); }}>Folders</button>
       <button aria-pressed={managing} onClick={() => {
+        if (pending) return vscode.postMessage({ type: 'manageProfiles' });
         closeReview();
         setManaging(true);
       }}>Profiles</button>
       {managing ? <button className="new-profile" aria-label="New profile" title="New profile"
         onClick={() => vscode.postMessage({ type: 'createProfile' })}><Icon name="add" /><span>New profile</span></button> :
-      <button className="quick-switch" title={profile ? 'Switch VS Code profile · ' + profile.name : 'Switch VS Code profile'}
+      <button className="quick-switch" title="Switch VS Code profile"
         aria-label={profile ? 'Switch VS Code profile, current profile ' + profile.name : 'Switch VS Code profile'}
         popoverTarget="profile-menu" aria-haspopup="menu">
         <Icon name={profile?.icon ?? 'account'} /><span className="label">{profile?.name ?? 'Switch'}</span><Icon name="arrow" />
       </button>}
       <ProfileMenu profiles={list} />
     </nav>;
+  if (pending) return <div className="sidebar" data-vscode-context='{"webviewSection":"controls"}'>
+    {navigation}
+    <section className="profiles">
+      <strong>Some extensions are still paused</strong>
+      <p>The previous profile paused extensions in this window. Reopen the workspace to load the full list before editing folders.</p>
+      <button className="primary" onClick={() => vscode.postMessage({ type: 'finishProfileSwitch' })}>Finish profile switch</button>
+    </section>
+  </div>;
   return <div className="sidebar" onPointerDown={managing || review ? undefined : start} onDragOver={dragOver} onDrop={dragOver} onDragEnd={endDrag}>
     {managing ? <Profiles navigation={navigation} info={profiles} rows={rows} data={settings} preview={preview}
       showFolders={() => setManaging(false)} /> : <>
@@ -152,7 +162,9 @@ function GroupReview({ review, close, unassigned }: {
       {showSkipped ? 'Hide' : 'Show'} skipped ({skipped})
     </button>}
     {groups.map(({ name, folders, chosen, existing, invalid }) => {
-      let summary = 'Skipped';
+      const defaults = folders.filter(f => !f.optional);
+      const optionalPair = !hasTwoTechnologies(defaults);
+      let summary = optionalPair ? 'Optional group' : 'Skipped';
       if (invalid) summary = 'Choose at least two technologies';
       else if (chosen.length) {
         const count = new Set(chosen.flatMap(f => f.extensions)).size;
@@ -173,7 +185,7 @@ function GroupReview({ review, close, unassigned }: {
           <input type="checkbox" checked={selected.has(f.name)} onChange={e => check([f.name], e.target.checked)} />
         </label>)}
         {!existing && <button className="review-link" onClick={() => check(
-          folders.filter(f => !f.optional || chosen.length).map(f => f.name), !chosen.length)}>
+          (chosen.length || optionalPair ? folders : defaults).map(f => f.name), !chosen.length)}>
           {chosen.length ? 'Skip group' : 'Select group'}
         </button>}
       </details>;

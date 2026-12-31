@@ -14,6 +14,7 @@ type Workspace = { profile?: string; workspace: string } & (
 
 function Folders({ folders, presets, uncategorized, selected, width }: Inventory & Status & { width: number }) {
   const index = indexFolders(folders);
+  const checkedNames = new Set(selected);
   const guides = new Map<string, string>();
   return <Box flexDirection="column" marginBottom={1}>
     {folders.map(folder => {
@@ -22,13 +23,13 @@ function Folders({ folders, presets, uncategorized, selected, width }: Inventory
       const last = index.children.get(parent)?.at(-1) === folder;
       const prefix = parent ? guide + (last ? '└─ ' : '├─ ') : '';
       guides.set(name, parent ? (guide + (last ? '   ' : '│  ')).slice(-Math.floor(width / 2)) : '');
-      const checked = selected.includes(name);
+      const checked = checkedNames.has(name);
       return <Box key={name} flexDirection="column">
         <Text>
           <Text dimColor>{prefix}</Text>
           <Text color={checked ? 'green' : undefined} dimColor={!checked}>{checked ? '✓ ' : '○ '}</Text>
           <Text color="magenta" bold={!parent}>{label(name)}</Text>
-          <Text dimColor>  {index.members(folder).length}</Text>
+          <Text dimColor>  {index.count(folder)}</Text>
         </Text>
         {extensions.length > 0 && <Box paddingLeft={prefix.length + 2}><Text dimColor>{extensions.join('  ')}</Text></Box>}
       </Box>;
@@ -56,7 +57,7 @@ export function Output({ reply, width }: { reply: Reply; width: number }) {
   const data = reply.data as MarketplaceData | Workspace | { help: string };
   if ('help' in data) return <Help text={data.help} width={width} />;
   if (data.command === 'search') return <Results data={data} width={width} />;
-  if (data.command === 'info') return <Details item={data} preRelease={'preRelease' in reply && !!reply.preRelease} width={width} />;
+  if (data.command === 'info') return <Details item={data} width={width} />;
 
   const heading = data.command === 'list' ? data.folders.length + ' folders' : 'ef ' + data.command;
   return <Box flexDirection="column">

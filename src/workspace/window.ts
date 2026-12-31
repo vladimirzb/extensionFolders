@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { localProfile, profileKey, updateProfile } from '../profiles/state';
 import { promisify } from 'node:util';
 import { extensionIds, folderId, legacyId, type InstalledExtension, type Library } from '../folders/library';
 import type { FolderSelection } from '../folders/selection';
@@ -17,17 +17,12 @@ export interface Selection {
 
 type LegacySelection = { names: string[]; previous?: string[]; paused: InstalledExtension[] };
 type SavedSelection = Selection & { version?: number };
-type LocalProfile = { key: string; legacy: boolean };
 type WindowPause = { window: string; profile: string };
 
 // VS Code shares workspaceState between profiles. Only globalState follows the active profile.
 export async function initializeProfile(context: vscode.ExtensionContext) {
   const { globalState, workspaceState } = context;
-  let profile = globalState.get<LocalProfile>('localProfile');
-  if (!profile) {
-    profile = { key: randomUUID(), legacy: !!(globalState.get('library') || globalState.get('seenExtensions')) };
-    await globalState.update('localProfile', profile);
-  }
+  const profile = await localProfile(context);
 
   // Claim an older workspace's selection once, never when entering a brand-new profile.
   const previous = workspaceState.get<Selection | LegacySelection>('selection');
@@ -52,7 +47,6 @@ export async function initializeProfile(context: vscode.ExtensionContext) {
   return { resumed, inheritedPause: pause?.window === window && pause.profile !== profile.key };
 }
 
-export const profileKey = (context: vscode.ExtensionContext) => context.globalState.get<LocalProfile>('localProfile')!.key;
 const selectionKey = (context: vscode.ExtensionContext) => 'selection:' + profileKey(context);
 
 export function writeSelection(context: vscode.ExtensionContext, state: Selection) {
@@ -118,20 +112,20 @@ export async function reopen(context: vscode.ExtensionContext, options: LaunchOp
   });
   const key = requestKey(context);
   const request: ReopenRequest = { ...options, next: { ...next, version: 2 }, created: Date.now() };
-  await context.globalState.update(key, request);
+  await updateProfile(context, () => ({ [key]: request }));
   // Opening an already-open path just focuses it and ignores --disable-extension.
   try {
     // The CLI connection dies with the host. Acknowledge the pending switch before closing.
     await beforeClose?.();
     await vscode.commands.executeCommand('workbench.action.closeFolder');
   } catch (error) {
-    await context.globalState.update(key, undefined);
+    await updateProfile(context, () => ({ [key]: undefined }));
     throw error;
   }
   // Only a cancelled close leaves this extension host running.
   const cancelledCloseDelayMs = 1_500;
   setTimeout(() => {
-    void context.globalState.update(key, undefined).then(undefined, reportError);
+    void updateProfile(context, () => ({ [key]: undefined })).then(undefined, reportError);
   }, cancelledCloseDelayMs);
 }
 
@@ -157,22 +151,22 @@ export async function resume(context: vscode.ExtensionContext) {
   const requestLifetimeMs = 90_000;
   const expired = () => Date.now() - request.created > requestLifetimeMs;
   if (current || request.launched || expired()) {
-    await context.globalState.update(key, undefined);
+    await updateProfile(context, () => ({ [key]: undefined }));
     if (request.launched && current?.fsPath === request.target && !expired()) return decodeSelection(request.next);
     if (!current) await recoverProject(request.target);
     return;
   }
   try {
     const ids = extensionIds(request.next.paused.map(ext => ext.id), context.extension.id.toLowerCase());
-    if (!await confirmWindowFocus()) return context.globalState.update(key, undefined);
+    if (!await confirmWindowFocus()) return updateProfile(context, () => ({ [key]: undefined }));
     if (expired()) throw new Error('The switch request expired.');
     const args = ['--user-data-dir', request.userData, '--extensions-dir', request.extensions,
       '--reuse-window', ...ids.flatMap(id => ['--disable-extension', id]), request.target];
     // An unanswered Continue prompt must not count as a launched switch.
-    await context.globalState.update(key, { ...request, launched: true });
+    await updateProfile(context, () => ({ [key]: { ...request, launched: true } }));
     await promisify(execFile)(launcher(), args);
   } catch (error) {
-    await context.globalState.update(key, undefined);
+    await updateProfile(context, () => ({ [key]: undefined }));
     const reason = `Could not switch extensions. ${error instanceof Error ? error.message : error}`;
     if (project()) reportError(reason);
     else await recoverProject(request.target, reason);

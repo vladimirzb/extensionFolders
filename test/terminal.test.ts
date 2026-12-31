@@ -36,7 +36,9 @@ test('Ink search aligns wide columns and stacks metrics in narrow terminals', as
 
 test('Ink details preserve exact totals and distinguish missing metadata from zero', async () => {
   const details = { ...item, command: 'info', version: '1.0', license: 'MIT', lastUpdated: '2026-02-01' };
+  assert.match(await output({ ...details, preRelease: true }), /1\.0 \(pre-release\)/);
   const wide = await output(details, 100);
+  assert.doesNotMatch(wide, /pre-release/);
   for (const field of ['Python', '◆ Verified', item.url, '★★★★☆  4.22', '250,670,711 installs', '2026-02-01', 'MIT']) {
     assert.ok(wide.includes(field), field);
   }

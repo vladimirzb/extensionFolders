@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
 import { isDeepStrictEqual } from 'node:util';
+import { updateProfile } from '../profiles/state';
 import { confirm, info, reportError, withSource } from '../sidebar/pickers';
 import type { createView } from '../sidebar/view';
-import { indexFolders, mergeLibrary, title, uncategorized, type Folder, type Snapshot } from './library';
+import { indexFolders, mergeLibrary, title, uncategorized, unique, type Folder, type Snapshot } from './library';
 import type { FolderStore } from './storage';
 import { groupFolders, libraryFromTags, suggestedFolders, suggestedGroups, suggestedParent, suggestionKey } from './tags';
 
@@ -17,14 +18,8 @@ export function createOrganizer(
   const { inventory, preferences, snapshot, checkLibrary, save } = store;
 
   async function suggestNew(state: Snapshot, assigning: string[]) {
-    // VS Code also fires on updates and enablement changes. Seed quietly and remember IDs locally.
-    const seen = context.globalState.get<string[]>('seenExtensions');
-    const known = new Set(seen);
-    const added = [...state.installed.keys()].filter(id => !known.has(id));
-    if (seen && !added.length) return;
-    const loose = added.filter(id => !assigning.includes(id));
-    await context.globalState.update('seenExtensions', [...known, ...added]);
-    if (seen && loose.length) await organizeUncategorized(state, loose);
+    const added = await newlyInstalled(context, state, assigning);
+    if (added?.length) await organizeUncategorized(state, added);
   }
 
   function reviewGroup({ saved, installed }: Snapshot) {
@@ -42,11 +37,10 @@ export function createOrganizer(
       groupFolders(next, groups, names);
       if (isDeepStrictEqual(next, saved)) checkLibrary(saved);
       else await save(saved, next);
-      for (const child of groups.flatMap(group => group.children)) {
-        const picked = names.includes(child.name);
-        if (picked !== child.picked) choices[child.key] = picked;
-      }
-      await context.globalState.update('suggestionChoices', choices);
+      const changed = groups.flatMap(group => group.children).filter(c => names.includes(c.name) !== c.picked);
+      if (changed.length) await updateProfile(context, () => ({
+        suggestionChoices: { ...preferences(), ...Object.fromEntries(changed.map(c => [c.key, !c.picked])) }
+      }));
       return true;
     }, 'Finish the current action, then try grouping again. Your choices are still selected.'));
   }
@@ -69,12 +63,14 @@ export function createOrganizer(
       const folders = selected.map(({ id, name, parent }) => ({ name, parent, extensions: [id] }));
       if (folders.length) await save(saved, mergeLibrary(saved, { version: 1, folders, presets: [] }, self));
       else checkLibrary(saved);
-      const decisions = preferences();
-      for (const { key } of choices) {
-        if (selected.some(item => item.key === key)) delete decisions[key];
-        else decisions[key] = false;
-      }
-      await context.globalState.update('suggestionChoices', decisions);
+      await updateProfile(context, () => {
+        const decisions = preferences();
+        for (const { key } of choices) {
+          if (selected.some(item => item.key === key)) delete decisions[key];
+          else decisions[key] = false;
+        }
+        return { suggestionChoices: decisions };
+      });
       if (!added && folders.length && view.isVisible()) reviewGroup(snapshot());
     }
     if (!added) return applySuggestions();
@@ -94,6 +90,17 @@ export function createOrganizer(
   }
 
   return { suggestNew, organize, autoCreate: () => autoCreate(store) };
+}
+
+// VS Code also fires on updates and enablement changes. Seed quietly and remember IDs locally.
+async function newlyInstalled(context: vscode.ExtensionContext, state: Snapshot, assigning: string[]) {
+  const seen = () => context.globalState.get<string[]>('seenExtensions');
+  const before = seen();
+  const known = new Set(before);
+  const added = [...state.installed.keys()].filter(id => !known.has(id));
+  if (before && !added.length) return;
+  await updateProfile(context, () => ({ seenExtensions: unique([...(seen() ?? []), ...added]) }));
+  if (before) return added.filter(id => !assigning.includes(id));
 }
 
 // Match against all tools so even a single new install can use clues from existing folders.
@@ -125,7 +132,7 @@ async function autoCreate({ snapshot, preferences, inventory, save }: FolderStor
 
   const lost = saved.presets.length - next.presets.length;
   const index = indexFolders(next.folders);
-  const label = (f: Folder) => `${f.name} (${index.members(f).length})`;
+  const label = (f: Folder) => `${f.name} (${index.count(f)})`;
   const groups: string[] = [];
   const preview: string[] = [];
   for (const folder of index.children.get(undefined) ?? []) {

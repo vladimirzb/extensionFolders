@@ -68,6 +68,22 @@ async function index(dir: vscode.Uri, optional = false): Promise<Entry[]> {
   }
 }
 
+// Application-scoped extensions are recorded in Default even when another profile is active.
+export async function uninstallScope(context: vscode.ExtensionContext, ids: string[]) {
+  try {
+    const defaults = await index(join(context.extensionUri, '..'));
+    const shared = new Set(defaults.filter(e => e.metadata?.isApplicationScoped === true).map(e => e.identifier.id.toLowerCase()));
+    const all = ids.filter(id => shared.has(id));
+    const local = ids.filter(id => !shared.has(id));
+    return [
+      all.length && 'Remove from ALL VS Code profiles\n' + all.join('\n'),
+      local.length && 'Remove from this profile and any profiles using the same extension list\n' + local.join('\n')
+    ].filter(Boolean).join('\n\n');
+  } catch {
+    return 'Could not verify profile scope. These extensions may be removed from ALL VS Code profiles.\n' + ids.join('\n');
+  }
+}
+
 async function entries(profile: Profile | undefined, user: vscode.Uri, defaults: Entry[], self: string) {
   const shared = (e: Entry) => e.metadata?.isApplicationScoped === true;
   const list = !profile || profile.id === defaultId || profile.defaultExtensions ? defaults :

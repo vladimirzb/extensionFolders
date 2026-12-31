@@ -78,7 +78,7 @@ Extensions declare color themes in `contributes.themes`, file icons in `contribu
 
 ## Review and change suggestions
 
-- **Organize** shows the proposed groups. Expand a group to choose its subfolders. CSV and Nix start unchecked. **Skip group** leaves a new group out. Confirm with **Group folders** or **Save choices**. **Cancel** saves nothing.
+- **Organize** shows the proposed groups. Expand a group to choose its subfolders. CSV and Nix start unchecked. If the only matches are Python with CSV or Docker with Nix, **Select group** opts into the pair. Otherwise both stay separate. **Skip group** leaves a new group out. Confirm with **Group folders** or **Save choices**. **Cancel** saves nothing.
 - Older layouts may show **Formatters → Comments** or **Themes → Icon Themes**. The review proposes a rename only when every member is available and matches the new name. Accepting it keeps your custom icon and updates your presets.
 - **Show skipped** brings back unchecked suggestions. The extension remembers these choices locally for the current profile, including during a rebuild. Your saved layouts and presets still use Settings Sync.
 - **Organize Uncategorized…** files only the extensions you approve. When only skipped suggestions remain, choose **Review skipped**. A new install can use an existing group, such as **JVM Development › Gradle**.

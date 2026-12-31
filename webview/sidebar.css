@@ -89,7 +89,6 @@ body {
 .profile-nav .new-profile { padding: 5px; margin-bottom: 3px; }
 .profiles { padding: 12px 11px; overflow-wrap: anywhere; }
 .profiles button { min-height: 31px; padding: 6px; }
-.profiles button:disabled { opacity: .5; cursor: default; }
 .profiles .primary { justify-content: center; width: 100%; margin-top: 10px; }
 .profiles :is(.profile-identity, .profile-bar, .profile-counts, .profile-logos span, .setting, .pin-choice,
   .profile-compare strong, .profile-diff div, .profile-diff span) {

@@ -62,7 +62,7 @@ export function registerCli(context: vscode.ExtensionContext, handle: Handler) {
       if (current !== generation || !supported() || !enabled()) throw new Error('CLI access disabled.');
       const identify = (reply: Reply) => ({
         ...reply,
-        text: [profile, target].filter(Boolean).join(' · ') + '\n' + reply.text,
+        text: reply.text && [profile, target].filter(Boolean).join(' · ') + '\n' + reply.text,
         data: { workspace: target, profile, ...reply.data }
       });
       return identify(await handle(argv, result => reply(identify(result))));

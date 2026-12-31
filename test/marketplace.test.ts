@@ -79,9 +79,18 @@ test('ef info prefers the stable version and ignores untrusted manifest URLs', a
   const { data, text } = await marketplace(parseCli(['info', 'demo.tool']), new Set(['demo.tool']));
   assert.match(text, /Installed\s+Yes/);
   assert.doesNotMatch(text, /pre-release/);
+  assert.equal(Reflect.get(data, 'preRelease'), false);
   const { version, license } = data as Record<string, unknown>;
   assert.deepEqual([version, license], ['1.0.0', null]);
   assert.equal(request.mock.callCount(), 1);
+});
+
+test('ef info includes preview-only status in JSON and plain text', async t => {
+  const versions = [{ version: '2.0.0', properties: [{ key: 'Microsoft.VisualStudio.Code.PreRelease', value: 'true' }] }];
+  t.mock.method(globalThis, 'fetch', async () => gallery({ ...tool, versions }));
+  const { text, data } = await marketplace(parseCli(['info', 'demo.tool', '--json']), new Set());
+  assert.equal(JSON.parse(JSON.stringify(data)).preRelease, true);
+  assert.match(text, /2\.0\.0 \(pre-release\)/);
 });
 
 test('ef info keeps missing statistics, workspace status and unavailable licenses unknown', async t => {

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
@@ -10,6 +11,7 @@ const groupAndOtherPermissions = 0o077;
 const endpointIdBytes = 10;
 const socketPathLimitBytes = 103;
 const requestTimeoutMs = 5_000;
+const maxPid = 0x7fffffff;
 const maxRequestChars = 32_768;
 const maxReplyChars = 8_388_608;
 export type Reply = { text: string; data: object };
@@ -97,7 +99,39 @@ function matchWorkspace(target: string, { workspace, roots }: Endpoint, exact: b
   return score;
 }
 
-async function findEndpoint(dir: string, target: string, exact: boolean) {
+async function readEndpoint(record: string) {
+  const absolute = (value: unknown) => typeof value === 'string' && path.isAbsolute(value);
+  try {
+    const entry: Endpoint = JSON.parse(await fs.readFile(record, 'utf8'));
+    if (!Number.isInteger(entry?.pid) || entry.pid <= 0 || entry.pid > maxPid) return;
+    if (typeof entry.token !== 'string' || !entry.token || !absolute(entry.workspace) || !Array.isArray(entry.roots) || !entry.roots.every(absolute)) return;
+    process.kill(entry.pid, 0);
+    return entry;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ESRCH') await fs.unlink(record).catch(() => {});
+    else if (!(error instanceof SyntaxError) && !['ENOENT', 'EPERM', 'EACCES'].includes(code ?? '')) throw error;
+  }
+}
+
+// A crashed host's PID may now belong to another process. Connect before resolving a tie, without sending a command.
+async function connect(address: string) {
+  const socket = createConnection(address);
+  socket.on('error', () => socket.destroy());
+  const timedOut = () => socket.destroy(new Error('Timed out connecting to VS Code.'));
+  socket.setTimeout(requestTimeoutMs, timedOut);
+  try {
+    await once(socket, 'connect');
+    socket.off('timeout', timedOut);
+    return socket;
+  } catch (error) {
+    socket.destroy();
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ECONNREFUSED') throw error;
+  }
+}
+
+async function matchingWindows(dir: string, target: string, exact: boolean) {
   try {
     await checkDirectory(dir);
   } catch (error) {
@@ -105,30 +139,41 @@ async function findEndpoint(dir: string, target: string, exact: boolean) {
     throw error;
   }
   const matches = [];
-  for (const file of await fs.readdir(dir)) {
-    if (!/^[a-f0-9]{20}\.json$/.test(file)) continue;
-    const record = path.join(dir, file);
-    try {
-      const entry: Endpoint = JSON.parse(await fs.readFile(record, 'utf8'));
-      process.kill(entry.pid, 0); // A crashed extension host can leave its record behind.
-      const score = matchWorkspace(target, entry, exact);
-      if (score) matches.push({ score, address: pipe(dir, path.basename(file, '.json')), token: entry.token });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') await fs.unlink(record).catch(() => {});
-      else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+  for (const file of await fs.readdir(dir, { withFileTypes: true })) {
+    if (!file.isFile() || !/^[a-f0-9]{20}\.json$/.test(file.name)) continue;
+    const entry = await readEndpoint(path.join(dir, file.name));
+    if (!entry) continue;
+    const score = matchWorkspace(target, entry, exact);
+    if (score) matches.push({ score, address: pipe(dir, path.basename(file.name, '.json')), token: entry.token });
   }
-  matches.sort((a, b) => b.score - a.score);
-  if (!matches.length) throw new Error(`No open workspace matched ${target}. ${setup} Try --workspace <path>.`);
-  const { score, address, token } = matches[0];
-  if (matches[1]?.score === score) throw new Error('Several windows match. Use --workspace with a saved workspace file or close the extra window.');
-  return { address, token };
+  return matches.sort((a, b) => b.score - a.score);
+}
+
+async function findEndpoint(dir: string, target: string, exact: boolean) {
+  const matches = await matchingWindows(dir, target, exact);
+  let active: { score: number; socket: Socket; token: string } | undefined;
+  try {
+    for (const { score, address, token } of matches) {
+      if (active && score < active.score) break;
+      const socket = await connect(address);
+      if (!socket) continue;
+      if (active) {
+        socket.destroy();
+        throw new Error('Several windows match. Use --workspace with a saved workspace file or close the extra window.');
+      }
+      active = { score, socket, token };
+    }
+    if (!active) throw new Error(`No open workspace matched ${target}. ${setup} Try --workspace <path>.`);
+    return active;
+  } catch (error) {
+    active?.socket.destroy();
+    throw error;
+  }
 }
 
 export async function request(dir: string, target: string, argv: string[],
   { exact = false, timeout = 180_000 }: { exact?: boolean; timeout?: number } = {}): Promise<Reply> {
-  const { address, token } = await findEndpoint(dir, target, exact);
-  const socket = createConnection(address);
+  const { socket, token } = await findEndpoint(dir, target, exact);
   socket.setTimeout(timeout, () => socket.destroy(new Error('VS Code took too long. Check ef status before retrying.')));
   socket.write(JSON.stringify({ token, argv }) + '\n');
   try {

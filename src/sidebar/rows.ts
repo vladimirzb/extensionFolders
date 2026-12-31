@@ -46,15 +46,16 @@ export function rows(context: vscode.ExtensionContext, { library, order, names, 
     }
   }
   const index = indexFolders(library.folders, order);
+  const checked = new Set(names);
   for (const folder of index.tree()) {
     const { name, parent, extensions } = folder;
-    const active = names.includes(name);
+    const active = checked.has(name);
     const children = index.children.get(name)?.map(f => f.name) ?? [];
     const tools = [...children, ...extensions.map(id => title(id, installed))];
     group({
       id: folderId(folder), parent: parent && folderId(index.byName.get(parent)!), label: name, contextValue: 'folder',
       checked: active, container: index.isContainer(folder),
-      icon: icon(folderIcon(context, folder, installed)), description: active && stale ? 'Reapply' : String(index.members(folder).length),
+      icon: icon(folderIcon(context, folder, installed)), description: active && stale ? 'Reapply' : String(index.count(folder)),
       tooltip: `Expand or collapse ${name}\n${tools.join(', ') || 'Empty folder'}`
     }, extensions);
   }

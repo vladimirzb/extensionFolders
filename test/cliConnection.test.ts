@@ -21,13 +21,13 @@ async function fixture(t: TestContext) {
   return { home, dir, open };
 }
 
-function socketTest(name: string, run: (local: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
+function socketTest(name: string, run: (local: Awaited<ReturnType<typeof fixture>>, t: TestContext) => Promise<void>) {
   test(name, async t => {
     try {
-      await run(await fixture(t));
+      await run(await fixture(t), t);
     } catch (error) {
       const { code, syscall } = error as NodeJS.ErrnoException;
-      if (code === 'EPERM' && syscall === 'listen') return t.skip('Sandbox denied local socket access.');
+      if (!process.env.CI && code === 'EPERM' && syscall === 'listen') return t.skip('Sandbox denied local socket access.');
       throw error;
     }
   });
@@ -74,6 +74,17 @@ socketTest('ef routes only to the closest open workspace and rejects ambiguous r
   assert.deepEqual(calls, ['client', 'client', 'saved']);
 });
 
+socketTest('malformed records and reused PIDs do not hide a live workspace or dispatch a command twice', async ({ home, dir, open }) => {
+  const calls: string[][] = [];
+  await open(home, async argv => { calls.push(argv); return { text: 'saved', data: {} }; });
+  const stale = { pid: process.pid, workspace: home, roots: [home], token: 'old' };
+  const records = ['{', 'null', ...[{}, stale, { ...stale, pid: -1 }, { ...stale, pid: '123' }, { ...stale, pid: Number.MAX_SAFE_INTEGER },
+    { ...stale, roots: [null] }, { ...stale, token: 2 }].map(entry => JSON.stringify(entry))];
+  for (const [i, value] of records.entries()) await writeFile(join(dir, String(i).padStart(20, '0') + '.json'), value);
+  assert.equal((await request(dir, home, ['create', 'Demo'])).text, 'saved');
+  assert.deepEqual(calls, [['create', 'Demo']]);
+});
+
 socketTest('ef rejects an incorrect token before dispatch', async ({ home, dir, open }) => {
   let called = false;
   await open(home, async () => { called = true; return { text: '', data: {} }; });
@@ -111,7 +122,7 @@ socketTest('ef CLI prints only JSON on stdout for success and stderr for failure
   assert.equal((await run('status')).stdout, 'Current selection\n');
 });
 
-socketTest('Fish completion reads only the targeted workspace and distinguishes folders, presets and IDs', async ({ home, dir, open }) => {
+socketTest('Fish completion reads only the targeted workspace and distinguishes folders, presets and IDs', async ({ home, dir, open }, t) => {
   const project = join(home, 'My Project');
   await mkdir(project);
   const calls: string[][] = [];
@@ -127,9 +138,13 @@ socketTest('Fish completion reads only the targeted workspace and distinguishes 
   const run = promisify(execFile);
   const ids = await run(process.execPath, [entry, '__complete', 'extensions', project], { env });
   assert.equal(ids.stdout, 'demo.shared\ndemo.loose\n');
-  assert.deepEqual(calls, [['list']]);
+  assert.deepEqual(calls, [['list', '--json']]);
 
-  if (process.platform === 'win32' || spawnSync('fish', ['--version']).error) return;
+  if (process.platform === 'win32') return t.skip('Fish completion requires a Unix shell.');
+  if (spawnSync('fish', ['--version']).error) {
+    if (process.env.CI) assert.fail('Install Fish to run the completion tests.');
+    return t.skip('Fish is not installed.');
+  }
   const bin = join(dir, 'bin');
   await mkdir(bin);
   await writeFile(join(bin, 'ef'), '#!/usr/bin/env node\nrequire(' + JSON.stringify(entry) + ');\n', { mode: 0o700 });
@@ -153,5 +168,5 @@ socketTest('Fish completion reads only the targeted workspace and distinguishes 
   assert.deepEqual(await tab('ef --workspace "My Project" activate '), ['My preset', 'React', 'Web & UI']);
   assert.deepEqual(await tab('ef add demo.loose --workspace "My Project" --folder '), ['React', 'Web & UI']);
   assert.deepEqual(await tab('ef add '), []);
-  assert.deepEqual(calls, [['list'], ['list'], ['list'], ['list']]);
+  assert.deepEqual(calls, Array(4).fill(['list', '--json']));
 });

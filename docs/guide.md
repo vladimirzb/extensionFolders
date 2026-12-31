@@ -26,7 +26,7 @@ Checks control the next **Apply**. Highlighting rows selects items for editing. 
 - **Disable all** clears hidden and collapsed folders too. **Cancel** discards pending changes. **Enable all → Apply** restores paused tools, and **… → Undo Last Switch** returns to your previous checks.
 - VS Code can restart without the previous pause flags. Review the **Enabled** and **Paused** labels and choose **Reapply** if needed.
 
-Right-click a folder for **Install Missing Extensions** or **Uninstall Folder Extensions**. These actions affect the current profile and apply to the folder’s own extensions. Run them separately for subfolders. Uninstall skips shared and required tools. Review the list before confirming.
+Right-click a folder for **Install Missing Extensions** or **Uninstall Folder Extensions**. Run these actions separately for subfolders. Uninstall keeps tools used by other folders and required dependencies. Review the list before confirming. Extensions marked **Apply Extension to all Profiles** are removed from **all profiles**. Profiles that share an extension list also share removals. If VS Code’s local index is unavailable, the preview warns that the scope is unknown.
 
 ### Automatic folders
 
@@ -45,7 +45,7 @@ The dropdown above your folders switches the actual [VS Code profile](https://co
 - **More settings** shows a code sample and a read-only **settings.json** preview. **Open settings.json** opens the real file. Custom shortcuts from **Pin extension setting…** show only the setting name.
 - **Workspace override** means the project has its own value. The sidebar still shows the profile value.
 
-If the previous profile paused tools, review the new profile’s pause list and save your work before choosing **Switch**.
+If the previous profile paused tools, save your work and review the new profile’s pause list before choosing **Switch**. If you cancel, VS Code still hides some extensions. Choose **Finish profile switch** in the sidebar or status bar to reopen the workspace. Folder actions and `ef` wait for the full list. You can still switch back to your previous profile.
 
 ## Backup and sync
 
@@ -83,7 +83,7 @@ Keep a trusted local project open in Microsoft VS Code or VS Code Insiders with 
 
 Search shows up to 10 matches from the first 100 Marketplace results. Sort with `--sort relevance` (default), `installs`, `rating` or `updated`. Use `--min-rating` with a value from 0 to 5. The `--verified` filter checks whether the publisher has verified its domain.
 
-For scripts, `ef search eslint --json` returns a `results` array. Pass a result’s `id` to `ef info`, for example `ef info dbaeumer.vscode-eslint --json`. Both commands report `installed: true` for a local match or `null` if unknown. The local list includes tools paused by Extension Folders but can omit disabled extensions.
+For scripts, `ef search eslint --json` returns a `results` array. Pass a result’s `id` to `ef info`, for example `ef info dbaeumer.vscode-eslint --json`. Both commands report `installed: true` for a local match or `null` if unknown. The local list includes tools paused by Extension Folders but can omit disabled extensions. `ef info` prefers stable releases. If it can only find a pre-release, the terminal labels it and JSON includes `"preRelease": true`.
 
 ![Python extension details in the terminal, including version, installation status and Marketplace link](../media/cli-info.png)
 
@@ -94,7 +94,8 @@ Enable the CLI only if you trust the local programs running as your user. They c
 1. Check `workspace` and `profile` in `ef list --json`. The CLI finds the closest open project. If windows overlap, use `ef list --workspace /path/to/project.code-workspace --json` or specify the open folder path.
 2. Preview changes with `--dry-run --json`. Review `install` and `add` for installs. Create missing folders separately. A preview never changes the inventory for the next command.
 3. If an approved install stops partway through, `ef` adds the available tools to the requested folder and reports what failed. Check `ef list` before retrying. Preview the switch again and review `pause`, `resume` and `reopen`. Check whether the switch would pause the agent itself. VS Code asks before CLI installs or reopens. Save any running work.
-4. If the reply contains `"pending": true`, run `ef status --json` after the project returns. JSON failures go to stderr with a nonzero exit code. Piped output defaults to plain text.
+4. Check `canUndo` in `ef status --json` before requesting Undo. If the previous folders were deleted, it returns `false`.
+5. If the reply contains `"pending": true`, run `ef status --json` after the project returns. JSON failures go to stderr with a nonzero exit code. Piped output defaults to plain text.
 
 External terminals can use `~/.extension-folders/bin/ef` directly or add its directory to PATH. On Windows use `%USERPROFILE%\.extension-folders\bin`.
 
@@ -102,6 +103,7 @@ External terminals can use `~/.extension-folders/bin/ef` directly or add its dir
 
 ## Troubleshooting
 
+- **Folder changes keep failing** — a different window may have saved first. Review the latest list and retry. If this persists after restarting VS Code, close other windows using this profile and export a backup. Run **Extension Folders: Recover Folder Saves** in the Command Palette. **Keep Current Layout** lets you save again using the folders you see. Restore any missing folders from a backup.
 - **Fish shows files after `ef ` + Tab** — run `command -s ef`. If it prints nothing, the terminal may have started before the CLI was ready. Run **Terminal: Create New Terminal** or use `fish_add_path --path --append ~/.extension-folders/bin` to fix just the current shell.
 - **Missing extension** — check that it’s installed and enabled in this profile. Reload the window if another window uninstalled it while paused.
 - **Missing profile list** — choose **Switch Profile…** or **Manage Profiles…**. Profile previews depend on local VS Code metadata. The native controls remain available if its format changes.
