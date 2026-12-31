@@ -28,6 +28,7 @@ export function fromManifest(id: string, manifest: vscode.Extension<unknown>['pa
   else if (contributesTheme('productIconThemes')) theme = 'Product Icons';
   return {
     id, label: typeof displayName === 'string' && displayName || id, keywords, categories: strings(categories), theme,
+    version: typeof manifest.version === 'string' ? manifest.version : undefined,
     icon: root && manifestIcon(root, manifest.icon),
     languages: Array.isArray(languages) ? unique(strings(languages.map(l => l?.id))) : [],
     dependencies: strings(extensionDependencies).map(value => value.toLowerCase()),
@@ -37,10 +38,10 @@ export function fromManifest(id: string, manifest: vscode.Extension<unknown>['pa
 
 export function manageExtensions(context: vscode.ExtensionContext, refresh: () => void) {
   const self = context.extension.id.toLowerCase();
-  // VS Code can still list a removed extension until reload. A reinstall makes it visible again.
+  // Ignore unrelated change events while VS Code still lists an uninstalled extension.
   const removed = new Set<string>();
   context.subscriptions.push(extensions.onDidChange(() => {
-    for (const id of removed) if (extensions.getExtension(id)) removed.delete(id);
+    for (const id of removed) if (!extensions.getExtension(id)) removed.delete(id);
   }));
 
   function inventory(state = readSelection(context)) {
@@ -70,12 +71,15 @@ export function manageExtensions(context: vscode.ExtensionContext, refresh: () =
     const install = verb === 'Install';
     const command = install ? 'workbench.extensions.installExtension' : 'workbench.extensions.uninstallExtension';
     const failures: string[] = [];
+    const completed = new Set<string>();
     const totalPercent = 100;
     // VS Code may remove pack members together. Skip them if they appear later in this batch.
-    function recordRemoval(id: string) {
-      if (removed.has(id)) return;
-      removed.add(id);
-      for (const child of inventory?.get(id)?.pack ?? []) recordRemoval(child);
+    function recordChange(id: string) {
+      if (completed.has(id)) return;
+      completed.add(id);
+      if (install) return removed.delete(id);
+      if (extensions.getExtension(id)) removed.add(id);
+      for (const child of inventory?.get(id)?.pack ?? []) recordChange(child);
     }
     await window.withProgress({ location: vscode.ProgressLocation.Notification, title: withSource(verb + ' extensions'), cancellable: true },
       async (progress, token) => {
@@ -83,10 +87,9 @@ export function manageExtensions(context: vscode.ExtensionContext, refresh: () =
           if (token.isCancellationRequested) break;
           progress.report({ message: id });
           try {
-            const needsChange = install ? removed.has(id) || !extensions.getExtension(id) : !removed.has(id);
+            const needsChange = install ? removed.has(id) || !extensions.getExtension(id) : !completed.has(id) && !removed.has(id);
             if (needsChange) await commands.executeCommand(command, id);
-            if (install) removed.delete(id);
-            else recordRemoval(id);
+            recordChange(id);
           } catch (error) {
             failures.push(`${id} — ${error instanceof Error ? error.message : error}`);
             // The next tool may be required by the one that failed to uninstall.
@@ -96,12 +99,15 @@ export function manageExtensions(context: vscode.ExtensionContext, refresh: () =
         }
         if (token.isCancellationRequested) failures.push('Cancelled. Completed changes were kept.');
       });
-    if (!install) {
+    if (install) {
+      const pending = [...completed].filter(id => !extensions.getExtension(id));
+      if (pending.length) failures.push('Enable or reload before continuing · ' + pending.join(', '));
+    } else {
       const state = readSelection(context);
-      await writeSelection(context, { ...state, paused: state.paused.filter(ext => !removed.has(ext.id)) });
+      await writeSelection(context, { ...state, paused: state.paused.filter(ext => !completed.has(ext.id)) });
     }
     refresh();
-    if (failures.length) throw new Error(failures.join('\n'));
+    return failures;
   }
 
   return { inventory, changeExtensions };

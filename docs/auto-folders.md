@@ -4,7 +4,7 @@ First, Extension Folders finds a home for each available extension in the curren
 
 ## How an extension gets its folder
 
-VS Code supplies each extension’s `package.json` through [`ext.packageJSON`](../src/workspace/extensions.ts#L53) and its ID through `ext.id`. Matching runs locally. **The first match wins.**
+VS Code supplies each extension’s `package.json` through [`ext.packageJSON`](../src/workspace/extensions.ts#L54) and its ID through `ext.id`. Matching runs locally. **The first match wins.**
 
 ```mermaid
 ---

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { mock, test } from 'node:test';
-import { normalize, posix } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { after, mock, test } from 'node:test';
+import { join, normalize, posix } from 'node:path';
 import type { ExtensionContext, WebviewView } from 'vscode';
 import { displayName, name, publisher } from '../package.json';
 import type { Handler } from '../src/cli/connection';
@@ -35,6 +36,8 @@ const { profilePreviews, refreshPausedExtensions } = require('../src/profiles/pr
 stub.mock.restore();
 
 const folder = (label: string) => ({ label, contextValue: 'folder' });
+const globalStorage = mkdtempSync(join(tmpdir(), 'ef-commands-'));
+after(() => rmSync(globalStorage, { recursive: true, force: true }));
 const source = displayName + ' · ';
 type ProgressTask = (progress: { report(value: unknown): void }, token: { isCancellationRequested: boolean }) => Promise<void>;
 const storage = (values: Record<string, unknown>) => ({
@@ -80,6 +83,7 @@ function profile() {
     Object.assign(vscode.extensions, { onDidChange(handler: () => unknown) { listeners.push(handler); } });
     const syncKeys: string[] = [];
     const context = {
+      globalStorageUri: { fsPath: globalStorage },
       globalState: {
         ...storage(shared),
         setKeysForSync(keys: readonly string[]) {
@@ -237,6 +241,58 @@ test('ef creates folders and shares installed tools without erasing hidden assig
   assert.deepEqual(p.calls, []);
 });
 
+test('two hosts cannot commit competing edits, even before the other host receives the update', async t => {
+  const p = profile();
+  const a = await p.open(), b = await p.open();
+  const stale = structuredClone(p.shared);
+  const update = a.context.globalState.update;
+  Object.assign(a.context.globalState, { update: async (key: string, value: unknown) => {
+    if (key === 'library') await assert.rejects(b.cli('create', 'Concurrent'), /another window/i);
+    await update(key, value);
+  } });
+  await a.cli('create', 'First');
+  const later = Date.now() + 120_000;
+  t.mock.method(Date, 'now', () => later);
+  const get = b.context.globalState.get;
+  Object.assign(b.context.globalState, { get: storage(stale).get });
+  await assert.rejects(b.cli('create', 'Outdated'), /changed in another window/);
+  Object.assign(b.context.globalState, { get });
+  await b.cli('create', 'Retried');
+  assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Backend', 'Web', 'First', 'Retried']);
+});
+
+test('a failed profile save releases its lock and other profiles can save independently', async () => {
+  const p = profile();
+  const a = await p.open(), b = await profile().open();
+  const update = a.context.globalState.update;
+  Object.assign(a.context.globalState, { update: async (key: string) => {
+    if (key !== 'library') return;
+    await b.cli('create', 'Independent');
+    throw new Error('Save failed');
+  } });
+  await assert.rejects(a.cli('create', 'Lost'), /Save failed/);
+  Object.assign(a.context.globalState, { update });
+  await a.cli('create', 'Retried');
+  assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Backend', 'Web', 'Retried']);
+  assert.equal(b.snapshot().saved.folders.at(-1)?.name, 'Independent');
+});
+
+test('a lock left by an exited host allows a retry without overriding a synced layout', async t => {
+  const p = profile();
+  const a = await p.open();
+  await a.cli('create', 'Local');
+  const { key } = a.context.globalState.get<{ key: string }>('localProfile')!;
+  const lock = join(globalStorage, 'library-' + key + '.lock');
+  writeFileSync(lock, JSON.stringify({ pid: 456, revision: 2 }));
+  const probe = t.mock.method(process, 'kill', () => { throw Object.assign(new Error(), { code: 'ESRCH' }); });
+  await assert.rejects(a.cli('create', 'Interrupted'), /another window/i);
+  assert.deepEqual(probe.mock.calls[0].arguments, [456, 0]);
+  p.shared.library.folders[0].name = 'Synced';
+  const b = await p.open();
+  await b.cli('create', 'Retried');
+  assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Synced', 'Web', 'Local', 'Retried']);
+});
+
 test('a replay of startup state between ef commands keeps the latest saved layout and yields to sync', async () => {
   const p = profile();
   Reflect.deleteProperty(p.shared, 'library');
@@ -284,6 +340,39 @@ test('ef validates all IDs and the destination before installing, and requires c
   assert.deepEqual(p.messages, []);
 });
 
+test('ef assigns successful installs even when others fail or require a reload', async () => {
+  const p = profile();
+  const a = await p.open();
+  p.prompts.push(async () => 'Install');
+  Object.assign(p.commands, { executeCommand: async (_cmd: string, id: string) => {
+    if (id === 'new.broken') throw new Error('install failed');
+    if (id === 'new.ready') p.inventory.add(id);
+    await a.refresh();
+  } });
+  await assert.rejects(a.cli('install', 'new.broken', 'new.ready', 'new.pending', '--folder', 'Web', '--json'),
+    /new.broken — install failed\nEnable or reload before continuing · new.pending\nAdded to Web: new.ready/);
+  assert.deepEqual(a.snapshot().saved.folders[1].extensions, ['tools.web', 'new.ready']);
+  assert.deepEqual(p.messages, []);
+});
+
+test('ef keeps completed folder assignments on progress cancellation and never redirects them to a replacement', async () => {
+  const p = profile();
+  const a = await p.open();
+  p.prompts.push(async () => 'Install', async () => 'Install');
+  const token = { isCancellationRequested: false };
+  Object.assign(vscode.window, { withProgress: async (_: unknown, run: ProgressTask) => run({ report() {} }, token) });
+  Object.assign(p.commands, { executeCommand: async (_cmd: string, id: string) => {
+    p.inventory.add(id);
+    token.isCancellationRequested = true;
+    if (id === 'new.later') p.shared.library.folders[1].id = 'replaced';
+  } });
+  await assert.rejects(a.cli('install', 'new.first', 'new.second', '--folder', 'Web'), /Cancelled.*\nAdded to Web: new.first/);
+  assert.deepEqual(a.snapshot().saved.folders[1].extensions, ['tools.web', 'new.first']);
+  token.isCancellationRequested = false;
+  await assert.rejects(a.cli('install', 'new.later', '--folder', 'Web'), /changed in another window/);
+  assert.deepEqual(a.snapshot().saved.folders[1].extensions, ['tools.web', 'new.first']);
+});
+
 test('ef will not install into a folder replaced during approval', async () => {
   const p = profile();
   const a = await p.open();
@@ -293,6 +382,18 @@ test('ef will not install into a folder replaced during approval', async () => {
   });
   await assert.rejects(a.cli('install', 'new.tool', '--folder', 'Web'), /changed in another window/);
   assert.deepEqual(p.calls, []);
+});
+
+test('ef rechecks the destination after reinstalling a hidden folder member', async () => {
+  const p = profile();
+  p.inventory.delete('tools.web');
+  const a = await p.open();
+  p.prompts.push(async () => 'Install');
+  Object.assign(p.commands, { executeCommand: async () => {
+    p.inventory.add('tools.web');
+    p.shared.library.folders[1].id = 'replacement';
+  } });
+  await assert.rejects(a.cli('install', 'tools.web', '--folder', 'Web'), /changed in another window/);
 });
 
 test('Settings Sync registers only the saved library and leaves it intact on activation', async () => {
@@ -472,11 +573,41 @@ test('older pauses recover icons once without changing folder checks or Undo', a
   assert.ok(!reads.some(path => path.endsWith('/package.json')));
 });
 
+test('paused updates retain prior metadata until the new manifest can refresh dependencies, pack and icon', async () => {
+  const p = profile();
+  p.inventory.clear();
+  const { context, cli } = await p.open();
+  const { put, reads, entry } = previewFixture();
+  Object.assign(context, { extensionMode: 1, extensionUri: '/extensions/local.self-1', globalStorageUri: '/User/globalStorage/local.self' });
+  const paused: Selection['paused'] = ['tools.web', 'tools.py'].map(id => ({ id, label: id, version: '1', dependencies: [], pack: [], icon: null }));
+  paused[0].icon = { root: '/extensions/tools.web-1', path: 'old.png' };
+  await writeSelection(context, { ids: [], previous: 'all', paused });
+  put('/extensions/extensions.json', [{ ...entry('tools.web'), version: '2', relativeLocation: 'tools.web-2' }, entry('tools.py')]);
+  await refreshPausedExtensions(context);
+  assert.deepEqual(readSelection(context).paused, paused);
+  put('/extensions/tools.web-2/package.json', { version: '1' });
+  await refreshPausedExtensions(context);
+  assert.deepEqual(readSelection(context).paused, paused);
+  put('/extensions/tools.web-2/package.json', {
+    version: '2', icon: 'web.png', extensionDependencies: ['tools.py'], extensionPack: ['tools.extra']
+  });
+  await refreshPausedExtensions(context);
+  const [web] = readSelection(context).paused;
+  assert.deepEqual(web.icon, { root: '/extensions/tools.web-2', path: 'web.png' });
+  assert.deepEqual(web.pack, ['tools.extra']);
+  assert.deepEqual((await cli('activate', 'Web', '--dry-run', '--json')).data, {
+    command: 'activate', dryRun: true, selected: ['Web'], pause: [], resume: ['tools.web', 'tools.py'], reopen: true, pending: false
+  });
+  reads.length = 0;
+  await refreshPausedExtensions(context);
+  assert.ok(!reads.some(path => path.endsWith('/package.json')));
+});
+
 test('only a readable active profile index can remove stale pauses after an external uninstall', async () => {
   const { context } = await profile().open();
   const { files, put, python } = previewFixture();
   Object.assign(context, { extensionMode: 1, extensionUri: '/extensions/local.self-1', globalStorageUri: '/User/globalStorage/local.self' });
-  const paused = ['dev.python', 'dev.shared', 'dev.removed'].map(id => ({ id, label: id, dependencies: [], pack: [], icon: null }));
+  const paused = ['dev.python', 'dev.shared', 'dev.removed'].map(id => ({ id, label: id, version: '1', dependencies: [], pack: [], icon: null }));
   await writeSelection(context, { ids: ['folder:Backend'], paused });
   await refreshPausedExtensions(context);
   assert.deepEqual(readSelection(context).paused, paused);
@@ -818,6 +949,42 @@ test('Organize groups only approved web folders and leaves assignments, IDs, pre
   assert.deepEqual(p.calls, []);
 });
 
+test('a busy grouping review stays open for retry and Cancel invalidates it', async () => {
+  const p = profile();
+  p.inventory.add('tools.js').add('tools.ts');
+  p.shared.library.folders.push({ name: 'JavaScript', extensions: ['tools.js'] }, { name: 'TypeScript', extensions: ['tools.ts'] });
+  const a = await p.open();
+  Object.assign(vscode.workspace, { onDidChangeConfiguration() {} });
+  Object.assign(vscode.window, {
+    registerWebviewViewProvider() {}, onDidChangeActiveColorTheme() {}, createStatusBarItem: () => ({ show() {} })
+  });
+  const sidebar = view.createView(a.context, a.snapshot, a);
+  a.showGroup.mock.mockImplementation(sidebar.showGroup);
+  const messages: { type: string; token: string }[] = [];
+  let send!: (message: SidebarMessage) => Promise<void>;
+  sidebar.resolveWebviewView({
+    visible: true, onDidDispose() {}, webview: {
+      asWebviewUri: (uri: string) => uri,
+      postMessage: async (message: typeof messages[number]) => messages.push(message),
+      onDidReceiveMessage(listener: typeof send) { send = listener; }
+    }
+  } as unknown as WebviewView);
+  await a.actions.organize({ group: true });
+  const submit = { type: 'group' as const, token: messages[0].token, names: ['JavaScript', 'TypeScript'] };
+  p.prompts.push(async () => { await send(submit); return 'Cancel'; });
+  await assert.rejects(a.cli('install', 'new.tool'), /cancelled/);
+  assert.match(p.messages.at(-1)!, /try grouping again/);
+  assert.equal(messages.length, 1);
+  await send(submit);
+  assert.deepEqual(messages[1], { type: 'groupClosed', token: submit.token });
+  assert.ok(a.snapshot().names.includes('Web Development'));
+  await a.actions.organize({ group: true });
+  const token = messages[2].token;
+  await send({ type: 'group', token });
+  await send({ ...submit, token });
+  assert.equal(messages.length, 3);
+});
+
 test('an invalid or outdated grouping review never moves folders', async () => {
   const p = profile();
   p.inventory.add('tools.js').add('tools.ts');
@@ -979,6 +1146,32 @@ test('a fresh profile groups web folders locally and Auto-create previews change
   assert.equal(fresh.shared.library, undefined);
 });
 
+test('Auto-create keeps checks and Undo in other workspaces sharing the profile', async () => {
+  const p = profile();
+  p.inventory.add('tools.rust');
+  p.shared.library.folders = [
+    { id: 'py', name: 'Python', extensions: ['tools.py'] },
+    { id: 'rs', name: 'Rust', extensions: ['tools.rust'] }
+  ];
+  const a = await p.open({ ids: ['rs'], paused: [] });
+  const b = await p.open({ ids: ['py'], previous: ['rs'], paused: [] });
+  p.prompts.push(async () => 'Replace All Folders');
+  await a.actions.autoCreate();
+  assert.deepEqual(a.snapshot().names, ['Python', 'Rust']);
+  assert.deepEqual(b.snapshot().names, ['Python']);
+  assert.match((await b.cli('undo', '--dry-run')).text, /Checked: Rust/);
+});
+
+// The notification's callback saves asynchronously after activation or refresh has returned.
+function acceptSuggestions(messages: string[]) {
+  let pending: Promise<unknown>;
+  Object.assign(vscode.window, { showInformationMessage(message: string, action: string) {
+    messages.push(message);
+    return { then(accept: (action: string) => Promise<unknown>) { pending = Promise.resolve(action).then(accept); } };
+  } });
+  return () => pending;
+}
+
 test('a suggestion is offered once per new ID and requires consent, including after a reload', async () => {
   const p = profile();
   p.inventory.add('tools.rust');
@@ -993,11 +1186,9 @@ test('a suggestion is offered once per new ID and requires consent, including af
   assert.deepEqual(p.messages, [source + 'Add tools.python to Python?']);
   assert.equal(p.shared.library.folders.length, 2);
   p.inventory.add('tools.docker');
-  Object.assign(vscode.window, { showInformationMessage: async (message: string, action: string) => {
-    p.messages.push(message);
-    return action;
-  } });
+  const saved = acceptSuggestions(p.messages);
   await p.open();
+  await saved();
   assert.equal(p.messages.at(-1), source + 'Add tools.docker to Docker?');
   assert.deepEqual(p.shared.library.folders.at(-1)?.extensions, ['tools.docker']);
   assert.deepEqual(p.calls, []);
@@ -1016,13 +1207,11 @@ test('install suggestions show the existing group path and respect exclusions an
   );
   Object.assign(p.shared, { suggestionChoices: { 'DevOps/kubernetes': false } });
   const a = await p.open();
-  Object.assign(vscode.window, { showInformationMessage: async (message: string, action: string) => {
-    p.messages.push(message);
-    return action;
-  } });
+  const saved = acceptSuggestions(p.messages);
   for (const id of ['tools.gradle', 'tools.nix', 'tools.kubernetes']) {
     p.inventory.add(id);
     await a.refresh();
+    await saved();
   }
   assert.deepEqual(p.messages, [
     source + 'Add tools.gradle to JVM Development › Gradle?', source + 'Add tools.nix to Nix?', source + 'Add tools.kubernetes to Kubernetes?'
@@ -1123,6 +1312,22 @@ test('a stale delete cannot overwrite a folder created in a second window', asyn
   await a.actions.delete(folder('Web'));
   assert.deepEqual(p.shared.library.folders.map(f => f.name), ['Backend', 'Web', 'Rust']);
   assert.match(p.messages.at(-1)!, /changed/);
+});
+
+test('dropping tools or folders back in place keeps the starter layout local', async () => {
+  const p = profile();
+  Reflect.deleteProperty(p.shared, 'library');
+  p.inventory.add('tools.jupyter');
+  const a = await p.open();
+  const [parent, python] = a.snapshot().saved.folders;
+  const tool = { extensionId: 'tools.py', folderId: python.id };
+  await a.move([tool], python.id);
+  await a.moveFolders([parent.id!]);
+  await a.moveFolders([python.id!], parent.id);
+  assert.equal(p.shared.library, undefined);
+  assert.deepEqual(p.messages, []);
+  await a.move([tool, { extensionId: 'tools.web' }], python.id);
+  assert.deepEqual(a.context.globalState.get<Library>('library')?.folders[1].extensions, ['tools.py', 'tools.web']);
 });
 
 test('a drag cannot recreate an assignment removed by another window', async () => {
@@ -1316,11 +1521,29 @@ test('reinstalling through VS Code restores the tool without a window reload', a
   p.prompts.push(async () => 'Uninstall');
   await a.actions.uninstall(folder('Web'));
   assert.deepEqual(p.calls, [['workbench.extensions.uninstallExtension', 'tools.web']]);
+  assert.equal(a.snapshot().installed.has('tools.web'), false);
+  p.inventory.add('tools.other');
+  await a.refresh();
+  assert.equal(a.snapshot().installed.has('tools.web'), false);
   p.inventory.delete('tools.web');
-  a.refresh();
+  await a.refresh();
   assert.equal(a.snapshot().installed.has('tools.web'), false);
   p.inventory.add('tools.web');
-  a.refresh();
+  await a.refresh();
+  assert.deepEqual(a.snapshot().library.folders[1].extensions, ['tools.web']);
+});
+
+test('an explicit reinstall clears a pending removal only when installation succeeds', async () => {
+  const p = profile();
+  const a = await p.open();
+  p.prompts.push(async () => 'Uninstall', async () => 'Install', async () => 'Install');
+  await a.actions.uninstall(folder('Web'));
+  const failed = mock.method(p.commands, 'executeCommand', async () => { throw new Error('installation failed'); });
+  try { await a.actions.install(folder('Web')); } finally { failed.mock.restore(); }
+  assert.match(p.messages.at(-1)!, /installation failed/);
+  assert.equal(a.snapshot().installed.has('tools.web'), false);
+  await a.actions.install(folder('Web'));
+  assert.deepEqual(p.calls.at(-1), ['workbench.extensions.installExtension', 'tools.web']);
   assert.deepEqual(a.snapshot().library.folders[1].extensions, ['tools.web']);
 });
 
@@ -1432,6 +1655,46 @@ test('an expired request offers a normal reopen once and respects cancellation',
     assert.equal(p.calls.length, answer ? 1 : 0);
   }
   assert.deepEqual(p.calls, [['vscode.openFolder', '/project', { forceReuseWindow: true }]]);
+});
+
+test('a matching workspace accepts only a recent launched switch', async t => {
+  const { context } = await profile().open();
+  const key = 'reopen:test';
+  const request = { target: '/app', launched: true, next: { version: 2, ids: [], paused: [] } };
+  Object.assign(vscode.workspace, { workspaceFile: { fsPath: '/app' } });
+  t.after(() => { Reflect.deleteProperty(vscode.workspace, 'workspaceFile'); });
+  await context.globalState.update(key, { ...request, created: Date.now() - 91_000 });
+  await initializeProfile(context);
+  assert.equal(context.globalState.get(key), undefined);
+  assert.equal(readSelection(context).ids, 'all');
+  await context.globalState.update(key, { ...request, created: Date.now() });
+  await initializeProfile(context);
+  assert.deepEqual(readSelection(context).ids, []);
+});
+
+test('a switch that expires while waiting for Continue never launches', async t => {
+  const { context } = await profile().open();
+  const key = 'reopen:test';
+  const created = Date.now();
+  await context.globalState.update(key, { created, target: '/app', next: { paused: [] } });
+  const state = { focused: false };
+  Object.assign(vscode.window, { state });
+  t.after(() => { Reflect.deleteProperty(vscode.window, 'state'); });
+  const launch = t.mock.method((await import('node:child_process')).default, 'execFile', () => { throw new Error('Unexpected launch'); });
+  const warning = mock.fn<(message: string, options: { detail: string }) => Promise<undefined>>(async () => undefined);
+  Object.assign(vscode.window, {
+    showWarningMessage: warning,
+    showInformationMessage: async () => {
+      assert.equal(context.globalState.get<{ launched?: boolean }>(key)?.launched, undefined);
+      state.focused = true;
+      t.mock.method(Date, 'now', () => created + 91_000);
+      return 'Continue';
+    }
+  });
+  await resume(context);
+  assert.equal(context.globalState.get(key), undefined);
+  assert.equal(launch.mock.callCount(), 0);
+  assert.match(warning.mock.calls[0].arguments[1].detail, /expired/);
 });
 
 test('a failed launch needs approval to reopen normally and never replaces another project', async () => {

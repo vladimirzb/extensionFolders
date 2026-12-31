@@ -48,6 +48,7 @@ export type FolderMessage =
 export type SidebarUpdate = { rows: SidebarRow[]; stale: boolean; resetSelection: boolean; expand?: string };
 export type ProfilesUpdate = ProfileInfo & { type: 'profiles' };
 export type GroupChoices = { type: 'group'; token: string; groups: FolderGroup[] };
+export type GroupClosed = { type: 'groupClosed'; token: string };
 export type IconChoices = {
   type: 'icons'; id: string; label: string; current?: string; automatic?: string;
   icons: { name: string; src: string; aliases: string[] }[];

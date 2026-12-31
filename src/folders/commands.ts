@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isDeepStrictEqual } from 'node:util';
 import { askName, chooseFolders, confirm, folderChoices, info, withSource } from '../sidebar/pickers';
 import type { SidebarRow } from '../sidebar/messages';
 import { validIcon } from './icons';
@@ -39,6 +40,8 @@ function extensionActions(store: FolderStore, self: string) {
         source.extensions = source.extensions.filter(other => other !== id);
       }
     }
+    // Saving a starter layout opts it into Settings Sync.
+    if (isDeepStrictEqual(library.folders, saved.folders)) return store.checkLibrary(saved);
     return save(saved, library, target?.name ?? 'Uncategorized');
   }
 
@@ -89,6 +92,7 @@ export function registerFolders(store: FolderStore, register: Register, self: st
     const library = structuredClone(saved);
     const parent = parentId === undefined ? undefined : folderById(saved, parentId).name;
     moveFolders(library.folders, ids.map(id => folderById(saved, id).name), parent);
+    if (library.folders.every((folder, i) => folder.parent === saved.folders[i].parent)) return;
     return save(saved, library, parent);
   }
 

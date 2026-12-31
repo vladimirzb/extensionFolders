@@ -35,8 +35,10 @@ export function describe(library: Library, names: string[]) {
   return names.join(' + ');
 }
 
+type CheckFolder = { id: string; parent?: string; container?: boolean };
+
 // Both pickers supply parents first. Only changed branches override a child's individual choice.
-export function cascadeChecks(folders: readonly { id: string; parent?: string; container?: boolean }[], before: Set<string>, next: Set<string>) {
+export function cascadeChecks(folders: readonly CheckFolder[], before: Set<string>, next: Set<string>) {
   const changed = new Map<string, boolean>();
   for (const { id, parent } of folders) {
     const inherited = parent && changed.get(parent);
@@ -45,17 +47,21 @@ export function cascadeChecks(folders: readonly { id: string; parent?: string; c
     else if (before.has(id) === next.has(id)) continue;
     changed.set(id, next.has(id));
   }
-  // An empty parent is just a shortcut. Leaving it checked alone would pause every assigned tool.
+  return syncContainers(folders, next, changed);
+}
+
+// Empty parents follow their children after regrouping as well as after a click.
+export function syncContainers(folders: readonly CheckFolder[], next: Set<string>, changed?: Map<string, boolean>) {
   const incomplete = new Set<string>();
   for (let i = folders.length - 1; i >= 0; --i) {
     const { id, parent, container } = folders[i];
-    if (container && changed.has(id)) {
+    if (container && (!changed || changed.has(id))) {
       if (incomplete.has(id)) next.delete(id);
       else next.add(id);
     }
     if (!parent) continue;
     if (!next.has(id) || incomplete.has(id)) incomplete.add(parent);
-    if (changed.has(id)) changed.set(parent, true);
+    if (changed?.has(id)) changed.set(parent, true);
   }
   return next;
 }

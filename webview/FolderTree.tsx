@@ -109,7 +109,7 @@ export function useFolderTree(profileKey: string) {
   const mixed = mixedFolders(tree);
   // Highlighted rows are for bulk edits. Only checkboxes decide what Apply sends to VS Code.
   const folderIds = visible.filter(row => row.contextValue === 'folder' && selected.has(row.id)).map(row => row.id);
-  const changed = rows.some(row => row.contextValue === 'folder' && row.checked !== checked.has(row.id));
+  const changed = active.size !== checked.size || [...active].some(id => !checked.has(id));
   const selection = useSelection(visible, selected, setTree);
 
   useEffect(() => {
@@ -158,7 +158,7 @@ export function useFolderTree(profileKey: string) {
     setTree(previous => ({ ...previous, checked: toggleFolder(previous, id) }));
   }
 
-  return { rows, checked, selected, stale, visible, expanded, current, mixed, folderIds, changed, results, query,
+  return { rows, active, checked, selected, stale, visible, expanded, current, mixed, folderIds, changed, results, query,
     searchInput, setTree, restoreFocus, setCursor, search, expand, toggle, discard, ...selection };
 }
 
@@ -243,7 +243,7 @@ function rowContext(item: SidebarRow, { selected, folderIds }: View) {
 }
 
 function RowDescription({ state, item }: { state: View; item: SidebarRow }) {
-  if (item.contextValue === 'folder' && item.checked !== state.checked.has(item.id)) {
+  if (item.contextValue === 'folder' && state.active.has(item.id) !== state.checked.has(item.id)) {
     return <span className="description pending" title="Click Apply to update this folder">Pending</span>;
   }
   const member = 'extensionId' in item;
@@ -257,7 +257,7 @@ function TreeRow({ state, index, preview }: { state: View; index: number; previe
   const { id, parent, contextValue, label, depth } = item;
   const member = 'extensionId' in item;
   const open = contextValue === 'folder' || contextValue === 'unassigned' ? expanded.has(id) : undefined;
-  const active = contextValue === 'folder' && item.checked;
+  const active = state.active.has(id);
   const showLogos = !results && !open && preview;
   return <div role="treeitem" tabIndex={current === id ? 0 : -1} title={item.tooltip}
     aria-level={depth + 1} aria-expanded={open} aria-selected={selected.has(id)}

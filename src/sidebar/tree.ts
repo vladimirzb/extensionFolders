@@ -1,4 +1,4 @@
-import { cascadeChecks } from '../folders/selection';
+import { cascadeChecks, syncContainers } from '../folders/selection';
 import type { SidebarRow, SidebarUpdate } from './messages';
 
 export type SavedTree = { version?: number; expandedIds?: string[]; expandedId?: string; activeIds?: string[]; checkedIds?: string[] };
@@ -77,8 +77,9 @@ export function refreshTree(previous: Tree, { rows, stale, expand, resetSelectio
   const reveal = rows.find(row => row.label === expand && (row.contextValue === 'folder' || row.contextValue === 'unassigned'));
   for (let row = reveal; row; row = row.parent ? byId.get(row.parent) : undefined) expanded.add(row.id);
 
-  const active = new Set(rows.filter(row => row.contextValue === 'folder' && row.checked).map(row => row.id));
-  const checked = resetSelection ? active : restoreChecks(previous, active, byId);
+  const folders = rows.filter(row => row.contextValue === 'folder');
+  const active = syncContainers(folders, new Set(folders.filter(f => f.checked).map(f => f.id)));
+  const checked = resetSelection ? active : restoreChecks(previous, active, folders);
   // Bulk actions should not target a previous layout after adding or regrouping folders.
   let selected = previous.selected;
   if (selected.size) {
@@ -90,12 +91,17 @@ export function refreshTree(previous: Tree, { rows, stale, expand, resetSelectio
   return { ...layout(rows, expanded, selected), active, checked, stale, reveal: reveal?.id };
 }
 
-function restoreChecks(previous: Tree, active: Set<string>, byId: Map<string, SidebarRow>) {
-  // Enable all also checks newly created folders. Keep pending edits to existing folders.
+function restoreChecks(previous: Tree, active: Set<string>, folders: Extract<SidebarRow, { contextValue: 'folder' }>[]) {
+  // Only an applied change to a surviving folder invalidates the draft.
   const known = new Set(previous.rows.map(row => row.id));
-  const added = known.size ? [...active].filter(id => !known.has(id)) : [];
-  if (active.size !== previous.active.size + added.length || [...previous.active].some(id => !active.has(id))) return active;
-  return new Set([...previous.checked, ...added].filter(id => byId.get(id)?.contextValue === 'folder'));
+  const checked = new Set<string>();
+  for (const { id, container } of folders) {
+    if (container) continue;
+    const added = known.size > 0 && !known.has(id);
+    if (!added && previous.active.has(id) !== active.has(id)) return active;
+    if ((added ? active : previous.checked).has(id)) checked.add(id);
+  }
+  return syncContainers(folders, checked);
 }
 
 export function toggleFolder({ rows, checked }: Tree, id: string) {

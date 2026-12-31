@@ -117,6 +117,33 @@ test('creating or regrouping folders clears bulk highlights without losing pendi
   assert.deepEqual(added.checked, new Set(['New']));
 });
 
+test('deleting an active folder keeps pending checks on surviving folders', () => {
+  const rows = ['Python', 'React', 'C'].map(id => folder(id, undefined, true));
+  const data = { rows, stale: false, resetSelection: false };
+  const tree = refreshTree(initialTree(), data);
+  tree.checked = toggleFolder(tree, 'Python');
+  const next = refreshTree(tree, { ...data, rows: rows.slice(0, 2) });
+  assert.deepEqual(next.active, new Set(['Python', 'React']));
+  assert.deepEqual(next.checked, new Set(['React']));
+});
+
+test('new empty groups follow the pending checks of their children, including Disable all', () => {
+  const rows = ['React', 'TypeScript'].map(id => folder(id, undefined, true));
+  const data = { rows, stale: false, resetSelection: false };
+  const tree = refreshTree(initialTree(), data);
+  const grouped = { ...data, rows: [
+    { ...folder('Web', undefined, true), container: true },
+    ...rows.map(row => ({ ...row, parent: 'Web' }))
+  ] };
+  const disabled = refreshTree({ ...tree, checked: new Set() }, grouped);
+  assert.equal(disabled.active.size, 3);
+  assert.equal(disabled.checked.size, 0);
+  assert.equal(mixedFolders(disabled).size, 0);
+  const partial = refreshTree({ ...tree, checked: new Set(['React']) }, grouped);
+  assert.deepEqual(partial.checked, new Set(['React']));
+  assert.deepEqual(mixedFolders(partial), new Set(['Web']));
+});
+
 test('refresh keeps pending checkboxes until the host applies a new selection or resets the list', () => {
   const data = { rows, stale: false, resetSelection: false };
   const tree = refreshTree(initialTree(), data);

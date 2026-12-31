@@ -80,19 +80,22 @@ async function entries(profile: Profile | undefined, user: vscode.Uri, defaults:
   return unique;
 }
 
-async function manifest(root: vscode.Uri, id: string, location?: string) {
+async function manifest(root: vscode.Uri, id: string, { relativeLocation: location, version }: Entry) {
   // Index entries may contain absolute paths. Read only direct children of the installation directory.
   if (typeof location === 'string' && /^[\w.+-]+$/.test(location) && location.toLowerCase().startsWith(id + '-')) {
+    const dir = join(root, location);
     try {
-      const pkg = await readJson(join(root, location, 'package.json'));
+      const pkg = await readJson(join(dir, 'package.json'));
+      if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return;
+      pkg.version ??= version;
+      if (version && pkg.version !== version) return;
       if (typeof pkg.displayName === 'string' && /^%[^%]+%$/.test(pkg.displayName)) {
-        const labels = await readJson(join(root, location, 'package.nls.json')).catch(() => ({}));
+        const labels = await readJson(join(dir, 'package.nls.json')).catch(() => ({}));
         pkg.displayName = labels?.[pkg.displayName.slice(1, -1)];
       }
-      return fromManifest(id, pkg, join(root, location));
+      return fromManifest(id, pkg, dir);
     } catch { /* An update can remove the manifest between reading the index and opening it. */ }
   }
-  return fromManifest(id, {});
 }
 
 export async function refreshPausedExtensions(context: vscode.ExtensionContext) {
@@ -105,12 +108,15 @@ export async function refreshPausedExtensions(context: vscode.ExtensionContext) 
     const active = (await profiles(context)).find(p => p.active);
     const tools = await entries(active, user, await index(root), context.extension.id.toLowerCase());
     // Only a known active profile can confirm that a paused tool was uninstalled elsewhere.
-    const paused = active ? state.paused.filter(tool => tools.has(tool.id)) : state.paused;
-    const missing = paused.filter(tool => tool.icon === undefined);
-    await Promise.all(missing.map(async tool => {
-      tool.icon = (await manifest(root, tool.id, tools.get(tool.id)?.relativeLocation)).icon;
+    const remaining = active ? state.paused.filter(tool => tools.has(tool.id)) : state.paused;
+    const paused = await Promise.all(remaining.map(async tool => {
+      const entry = tools.get(tool.id);
+      if (typeof entry?.relativeLocation !== 'string') return tool;
+      if (tool.icon !== undefined && tool.version === entry.version &&
+          (!tool.icon || tool.icon.root === join(root, entry.relativeLocation).toString())) return tool;
+      return await manifest(root, tool.id, entry) ?? tool;
     }));
-    if (paused.length !== state.paused.length || missing.some(tool => tool.icon !== undefined)) {
+    if (paused.length !== state.paused.length || paused.some((tool, i) => tool !== state.paused[i])) {
       await writeSelection(context, { ...state, paused });
     }
   } catch { /* A missing index must not prevent the extension from starting. */ }
@@ -135,7 +141,7 @@ async function previewLogo({ icon }: InstalledExtension) {
 async function previewTools(root: vscode.Uri, tools: Map<string, Entry>) {
   const logos = new Map<string, string>();
   const items = await Promise.all([...tools].map(async ([id, entry]) => {
-    const tool = await manifest(root, id, entry.relativeLocation);
+    const tool = await manifest(root, id, entry) ?? fromManifest(id, {});
     const logo = await previewLogo(tool);
     if (logo) logos.set(id, logo);
     return [id, tool] as const;

@@ -93,7 +93,7 @@ Enable the CLI only if you trust the local programs running as your user. They c
 
 1. Check `workspace` and `profile` in `ef list --json`. The CLI finds the closest open project. If windows overlap, use `ef list --workspace /path/to/project.code-workspace --json` or specify the open folder path.
 2. Preview changes with `--dry-run --json`. Review `install` and `add` for installs. Create missing folders separately. A preview never changes the inventory for the next command.
-3. After an approved install, preview the switch again. Review `pause`, `resume` and `reopen`. Check whether the switch would pause the agent itself. VS Code asks before CLI installs or reopens. Save any running work.
+3. If an approved install stops partway through, `ef` adds the available tools to the requested folder and reports what failed. Check `ef list` before retrying. Preview the switch again and review `pause`, `resume` and `reopen`. Check whether the switch would pause the agent itself. VS Code asks before CLI installs or reopens. Save any running work.
 4. If the reply contains `"pending": true`, run `ef status --json` after the project returns. JSON failures go to stderr with a nonzero exit code. Piped output defaults to plain text.
 
 External terminals can use `~/.extension-folders/bin/ef` directly or add its directory to PATH. On Windows use `%USERPROFILE%\.extension-folders\bin`.

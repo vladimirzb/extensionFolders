@@ -142,6 +142,12 @@ async function recoverProject(target: string, reason = 'The extension switch did
   }
 }
 
+async function confirmWindowFocus() {
+  if (vscode.window.state.focused) return true;
+  const result = await vscode.window.showInformationMessage(withSource('Return to the project to finish switching?'), 'Continue');
+  return result === 'Continue' && vscode.window.state.focused;
+}
+
 /** The empty window launches the project. The reopened project returns the selection to activate(). */
 export async function resume(context: vscode.ExtensionContext) {
   const key = requestKey(context);
@@ -149,25 +155,21 @@ export async function resume(context: vscode.ExtensionContext) {
   if (!request) return;
   const current = project();
   const requestLifetimeMs = 90_000;
-  if (current || request.launched || Date.now() - request.created > requestLifetimeMs) {
+  const expired = () => Date.now() - request.created > requestLifetimeMs;
+  if (current || request.launched || expired()) {
     await context.globalState.update(key, undefined);
-    if (request.launched && current?.fsPath === request.target) return decodeSelection(request.next);
+    if (request.launched && current?.fsPath === request.target && !expired()) return decodeSelection(request.next);
     if (!current) await recoverProject(request.target);
     return;
   }
-  // Record the attempt before launching so a failed reopen cannot trigger an endless retry loop.
-  await context.globalState.update(key, { ...request, launched: true });
   try {
     const ids = extensionIds(request.next.paused.map(ext => ext.id), context.extension.id.toLowerCase());
-    if (!vscode.window.state.focused) {
-      const result = await vscode.window.showInformationMessage(withSource('Return to the project to finish switching?'), 'Continue');
-      if (result !== 'Continue' || !vscode.window.state.focused) {
-        await context.globalState.update(key, undefined);
-        return;
-      }
-    }
+    if (!await confirmWindowFocus()) return context.globalState.update(key, undefined);
+    if (expired()) throw new Error('The switch request expired.');
     const args = ['--user-data-dir', request.userData, '--extensions-dir', request.extensions,
       '--reuse-window', ...ids.flatMap(id => ['--disable-extension', id]), request.target];
+    // An unanswered Continue prompt must not count as a launched switch.
+    await context.globalState.update(key, { ...request, launched: true });
     await promisify(execFile)(launcher(), args);
   } catch (error) {
     await context.globalState.update(key, undefined);

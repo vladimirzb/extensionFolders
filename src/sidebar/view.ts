@@ -8,7 +8,7 @@ import { profilePreviews } from '../profiles/preview';
 import { profileInfo, runSyncAction, type Profile, type SyncAction } from '../profiles/registry';
 import { profileSettings, type SettingsAction } from '../profiles/settings';
 import { profileKey } from '../workspace/window';
-import type { FolderMessage, GroupChoices, IconChoices, ProfilesUpdate, SidebarMessage, SidebarRow, SidebarUpdate } from './messages';
+import type { FolderMessage, GroupChoices, GroupClosed, IconChoices, ProfilesUpdate, SidebarMessage, SidebarRow, SidebarUpdate } from './messages';
 import { reportError } from './pickers';
 import { assetIcon, extensionIcon, folderIcon, rows } from './rows';
 
@@ -35,7 +35,7 @@ class Sidebar implements vscode.WebviewViewProvider {
   private readonly settings;
   private items = new Map<string, SidebarRow>();
   private current?: Snapshot;
-  private review?: { token: string; submit: (names: string[]) => Promise<void> };
+  private review?: { token: string; submit: (names: string[]) => Promise<boolean | void> };
   private profiles: Profile[] = [];
   private previewRequest = 0;
   private settingsVisible = false;
@@ -158,11 +158,15 @@ class Sidebar implements vscode.WebviewViewProvider {
     }
   }
 
-  private finishGroup(token: string, names?: string[]) {
+  private async finishGroup(token: string, names?: string[]) {
     if (!this.review || this.review.token !== token) return;
-    const { submit } = this.review;
+    if (names === undefined) {
+      this.review = undefined;
+      return;
+    }
+    if (!Array.isArray(names) || !await this.review.submit(names) || this.review?.token !== token) return;
     this.review = undefined;
-    if (Array.isArray(names)) return submit(names);
+    await this.panel?.webview.postMessage({ type: 'groupClosed', token } satisfies GroupClosed);
   }
 
   private get active() {
@@ -251,7 +255,7 @@ class Sidebar implements vscode.WebviewViewProvider {
     } satisfies IconChoices).then(undefined, reportError);
   };
 
-  readonly showGroup = (groups: FolderGroup[], submit: (names: string[]) => Promise<void>) => {
+  readonly showGroup = (groups: FolderGroup[], submit: (names: string[]) => Promise<boolean | void>) => {
     if (!this.panel?.visible) return false;
     const { webview } = this.panel;
     const tokenBytes = 12;

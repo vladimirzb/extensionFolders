@@ -12,6 +12,7 @@ export interface Library {
 export interface InstalledExtension {
   id: string;
   label: string;
+  version?: string;
   icon?: { root: string; path: string } | null;
   keywords?: unknown;
   languages?: string[];

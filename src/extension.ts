@@ -100,9 +100,9 @@ function commandRunner(context: vscode.ExtensionContext) {
     }
   }
   // Ignore repeat clicks, but always return a result or an error to a waiting CLI.
-  async function run(action: () => unknown, busyMessage?: string) {
-    if (!busy) await exclusive(action).catch(reportError);
-    else if (busyMessage) info(busyMessage);
+  async function run<T>(action: () => T | Promise<T>, busyMessage?: string) {
+    if (!busy) return exclusive(action).catch(reportError);
+    if (busyMessage) info(busyMessage);
   }
   const register: Register = (name, action) => context.subscriptions.push(
     commands.registerCommand('extensionFolders.' + name, item => run(() => action(item))));
@@ -114,12 +114,9 @@ function installation(context: vscode.ExtensionContext, store: FolderStore,
   const { snapshot, save, checkLibrary } = store;
   async function installMissing(saved: Library, missing: string[], message: string) {
     const detail = missing.join('\n') + '\n\nVS Code may install dependencies. If already installed but disabled, enable the extension in VS Code.';
-    if (!await confirm(message, detail, 'Install')) return false;
+    if (!await confirm(message, detail, 'Install')) return;
     checkLibrary(saved);
-    await changeExtensions(missing, 'Install');
-    const pending = missing.filter(id => !extensions.getExtension(id));
-    if (pending.length) throw new Error('Enable or reload before continuing · ' + pending.join(', '));
-    return true;
+    return changeExtensions(missing, 'Install');
   }
 
   async function install(id: string) {
@@ -127,7 +124,10 @@ function installation(context: vscode.ExtensionContext, store: FolderStore,
     const { name, extensions: members } = folderById(saved, id);
     const missing = members.filter(id => !installed.has(id));
     if (!missing.length) return info('All extensions in ' + name + ' are already installed.');
-    if (await installMissing(saved, missing, `Install missing extensions for ${name}?`)) info('Installed the missing extensions in ' + name + '.');
+    const failures = await installMissing(saved, missing, `Install missing extensions for ${name}?`);
+    if (!failures) return;
+    if (failures.length) throw new Error(failures.join('\n'));
+    info('Installed the missing extensions in ' + name + '.');
   }
 
   async function uninstall(id: string) {
@@ -148,7 +148,8 @@ function installation(context: vscode.ExtensionContext, store: FolderStore,
     }
     // Otherwise the first uninstall would also erase these tools from the generated starter folders.
     if (!context.globalState.get(libraryKey)) await save(current.saved, current.saved);
-    await changeExtensions(remove, 'Uninstall', current.installed);
+    const failures = await changeExtensions(remove, 'Uninstall', current.installed);
+    if (failures.length) throw new Error(failures.join('\n'));
     info('Uninstalled extensions from ' + name + '. VS Code may require a reload.');
   }
   return { install, uninstall, installMissing };
@@ -166,12 +167,23 @@ function connectCli(context: vscode.ExtensionContext, store: FolderStore,
   const { selection, snapshot, inheritedPause, save, checkRecentSave } = store;
   // Skip suggestions for extensions that ef is already assigning to a folder.
   let assigning: string[] = [];
-  async function installRequested(saved: Library, missing: string[], add: string[], target?: string) {
+  async function assignExtensions(saved: Library, missing: string[], add: string[], target?: string) {
     assigning = add;
     try {
-      const destination = target ? ' for ' + folderById(saved, target).name : '';
-      const confirmed = await installMissing(saved, missing, 'Install extensions' + destination + ' requested by ef?');
-      if (!confirmed) throw new Error('Install cancelled.');
+      const folder = target && folderById(saved, target).name;
+      const destination = folder ? ' for ' + folder : '';
+      const failures = missing.length ? await installMissing(saved, missing, 'Install extensions' + destination + ' requested by ef?') : [];
+      if (!failures) throw new Error('Install cancelled.');
+      // A cancelled or partially failed batch can still leave usable tools installed.
+      if (failures.length && add.length) {
+        const { installed } = store.inventory();
+        add = add.filter(id => installed.has(id));
+      }
+      if (add.length) await move(add.map(extensionId => ({ extensionId })), target, saved);
+      if (failures.length) {
+        if (add.length) failures.push(`Added to ${folder}: ${add.join(', ')}`);
+        throw new Error(failures.join('\n'));
+      }
     } finally {
       assigning = [];
     }
@@ -198,8 +210,7 @@ function connectCli(context: vscode.ExtensionContext, store: FolderStore,
         await save(saved, { ...saved, folders: [...saved.folders, { name, parent, extensions: [] }] }, parent);
       } else {
         const { target, missing, add } = change;
-        if (missing.length) await installRequested(saved, missing, add, target);
-        if (add.length) await move(add.map(extensionId => ({ extensionId })), target, saved);
+        await assignExtensions(saved, missing, add, target);
       }
       if (change.kind !== 'switch') await checkRecentSave();
       return reply;

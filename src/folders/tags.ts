@@ -275,10 +275,12 @@ export function libraryFromTags(saved: Library, installed: TagSources, languages
   groupFolders({ ...saved, folders }, groups, selected);
   const changes = categoryUpdates(saved, installed);
   const key = (name: string) => (changes.get(name) ?? name).toLowerCase();
-  const previous = new Map(saved.folders.map(folder => [key(folder.name), folder.icon]));
+  const previous = new Map(saved.folders.map(folder => [key(folder.name), folder]));
   for (const folder of folders) {
-    const icon = previous.get(folder.name.toLowerCase());
-    if (validIcon(icon)) folder.icon = icon;
+    const old = previous.get(folder.name.toLowerCase());
+    // Other workspaces still refer to these IDs in their checks and Undo history.
+    if (old?.id) folder.id = old.id;
+    if (validIcon(old?.icon)) folder.icon = old.icon;
   }
   const names = new Map(folders.map(folder => [folder.name.toLowerCase(), folder.name]));
   const presets = saved.presets

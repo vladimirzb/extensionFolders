@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { GroupChoices, IconChoices, ProfilePreview, ProfilesUpdate, SidebarUpdate } from '../src/sidebar/messages';
+import type { GroupChoices, GroupClosed, IconChoices, ProfilePreview, ProfilesUpdate, SidebarUpdate } from '../src/sidebar/messages';
 import { IconPicker } from './IconPicker';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
@@ -25,18 +25,25 @@ function useSidebar() {
   const [managing, setManaging] = useState(false);
 
   useEffect(() => {
-    function receive({ data }: MessageEvent<SidebarUpdate | IconChoices | ProfilePreview | ProfilesUpdate | SettingsUpdate | GroupChoices>) {
-      if ('type' in data && data.type === 'profilePreview') return setPreview(data);
-      if (!('type' in data) || data.type === 'profiles') setPreview(undefined);
-      if ('type' in data && data.type === 'profiles') return setProfiles(data);
-      if ('type' in data && data.type === 'settings') return setSettings(data);
-      cancel.current?.();
-      if ('type' in data && data.type === 'group') {
+    function receive({ data }: MessageEvent<SidebarUpdate | IconChoices | ProfilePreview | ProfilesUpdate | SettingsUpdate | GroupChoices | GroupClosed>) {
+      if ('type' in data) {
+        if (data.type === 'profilePreview') return setPreview(data);
+        if (data.type === 'profiles') {
+          setPreview(undefined);
+          return setProfiles(data);
+        }
+        if (data.type === 'settings') return setSettings(data);
+        if (data.type === 'groupClosed') {
+          document.getElementById('organize')?.focus();
+          return setReview(current => current?.token === data.token ? undefined : current);
+        }
+        cancel.current?.();
+        if (data.type === 'icons') return setPicker(data);
         setManaging(false);
-        setReview(data);
-        return;
+        return setReview(data);
       }
-      if ('type' in data) return setPicker(data);
+      setPreview(undefined);
+      cancel.current?.();
       restoreFocus.current = !!document.activeElement?.closest('.row, #actions');
       setTree(previous => refreshTree(previous, data));
     }
@@ -49,6 +56,8 @@ function useSidebar() {
   function closeReview(names?: string[]) {
     if (!review) return;
     vscode.postMessage({ type: 'group', token: review.token, names });
+    // Keep choices visible until the host accepts the submission. Cancel closes immediately.
+    if (names) return;
     setReview(undefined);
     document.getElementById('organize')?.focus();
   }

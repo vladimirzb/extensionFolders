@@ -10,10 +10,8 @@ const { window } = vscode;
 const previewLimit = 20;
 
 export function createOrganizer(
-  context: vscode.ExtensionContext,
-  store: FolderStore,
-  view: ReturnType<typeof createView>,
-  run: (action: () => unknown, busyMessage?: string) => Promise<void>
+  context: vscode.ExtensionContext, store: FolderStore, view: ReturnType<typeof createView>,
+  run: <T>(action: () => T | Promise<T>, busyMessage?: string) => Promise<T | void>
 ) {
   const self = context.extension.id.toLowerCase();
   const { inventory, preferences, snapshot, checkLibrary, save } = store;
@@ -37,7 +35,8 @@ export function createOrganizer(
       const current = snapshot();
       if (!isDeepStrictEqual(groups, suggestedGroups(current.saved, choices, current.installed))) {
         view.refresh();
-        return info('The suggested folders changed. Click Organize to review them again.');
+        info('The suggested folders changed. Click Organize to review them again.');
+        return true;
       }
       const next = structuredClone(saved);
       groupFolders(next, groups, names);
@@ -48,7 +47,8 @@ export function createOrganizer(
         if (picked !== child.picked) choices[child.key] = picked;
       }
       await context.globalState.update('suggestionChoices', choices);
-    }));
+      return true;
+    }, 'Finish the current action, then try grouping again. Your choices are still selected.'));
   }
 
   async function organizeUncategorized(state: Snapshot, added?: string[]) {
