@@ -1,10 +1,10 @@
 {
   "name": "extension-folders",
   "displayName": "Extension Folders",
-  "description": "Group extensions by project or language. Pause or resume whole folders, save presets, and switch profiles from the VS Code sidebar.",
+  "description": "Group extensions by project or language. Pause or resume entire folders, save presets, and switch VS Code profiles. Use the built-in CLI to search, install, and manage extensions from your terminal or AI agent.",
   "publisher": "vladimirzb",
   "author": { "name": "Vladimir Zantleifer Barreda", "url": "https://github.com/vladimirzb" },
-  "version": "0.10.6",
+  "version": "0.10.7",
   "engines": { "vscode": "^1.100.0" },
   "categories": ["Other"],
   "extensionKind": ["ui"],
